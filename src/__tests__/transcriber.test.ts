@@ -105,15 +105,15 @@ describe('Audio decoding, WAV encoding (<25 MB), waveform peaks, and chunking', 
     expect(view.getUint32(24, true)).toBe(16000);
     expect(view.getUint16(34, true)).toBe(16);
 
-    const tenMinWavBytes = estimateWavByteLength(GROQ_WINDOW_MAX_SECONDS * TARGET_SAMPLE_RATE);
-    expect(tenMinWavBytes).toBe(19_200_044);
-    expect(tenMinWavBytes).toBeLessThan(25 * 1024 * 1024);
+    const chunkWavBytes = estimateWavByteLength(GROQ_WINDOW_MAX_SECONDS * TARGET_SAMPLE_RATE);
+    expect(chunkWavBytes).toBe(7_680_044);
+    expect(chunkWavBytes).toBeLessThan(25 * 1024 * 1024);
   });
 
-  it('splits a 25-minute lecture into ~10-minute pause-aligned Groq chunks without gaps', () => {
-    const totalSamples = 1500 * TARGET_SAMPLE_RATE;
+  it('splits a 10-minute lecture into ~4-minute pause-aligned Groq chunks without gaps', () => {
+    const totalSamples = 600 * TARGET_SAMPLE_RATE;
     const samples = new Float32Array(totalSamples).fill(0.1);
-    for (let i = 585 * TARGET_SAMPLE_RATE; i < 586 * TARGET_SAMPLE_RATE; i++) {
+    for (let i = 230 * TARGET_SAMPLE_RATE; i < 231 * TARGET_SAMPLE_RATE; i++) {
       samples[i] = 0;
     }
     const windows = splitAudioIntoWindows(
@@ -123,7 +123,7 @@ describe('Audio decoding, WAV encoding (<25 MB), waveform peaks, and chunking', 
       GROQ_WINDOW_MIN_SEARCH_SECONDS
     );
     expect(windows.length).toBe(3);
-    expect(windows[0].end / TARGET_SAMPLE_RATE).toBeGreaterThanOrEqual(585);
+    expect(windows[0].end / TARGET_SAMPLE_RATE).toBeGreaterThanOrEqual(230);
     expect(windows[2].end).toBe(totalSamples);
   });
 

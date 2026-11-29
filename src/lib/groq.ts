@@ -83,13 +83,17 @@ export function parseRetryAfterSeconds(
   return 15;
 }
 
+function sanitizeApiKey(raw: string): string {
+  return raw.trim().replace(/^["']+|["']+$/g, '').replace(/\s+/g, '');
+}
+
 /**
  * Lightweight API key validation against Groq's OpenAI-compatible /models endpoint.
  */
 export async function testGroqApiConnection(
   apiKey: string
 ): Promise<{ ok: boolean; status: number }> {
-  const cleanedKey = apiKey.trim();
+  const cleanedKey = sanitizeApiKey(apiKey);
   if (!cleanedKey) {
     return { ok: false, status: 401 };
   }
@@ -117,40 +121,12 @@ export interface GroqTranscribeChunkParams {
   onUploadFinished?: () => void;
 }
 
-/**
- * Upload a single <=25 MB WAV chunk to Groq's OpenAI-compatible transcriptions endpoint.
- * Requests verbose_json when timestamps are enabled so real segment timestamps are preserved.
- */
-export function transcribeChunkWithGroq({
-  wavBlob,
-  chunkIndex,
-  apiKey,
-  language,
-  includeTimestamps = true,
-  signal,
-  onUploadProgress,
-  onUploadFinished,
-}: GroqTranscribeChunkParams): Promise<GroqChunkTranscriptionResult> {
-  const cleanedKey = apiKey.trim();
-  if (!cleanedKey) {
-    return Promise.reject(
-      new GroqApiError({
-        message: 'Groq API key is empty',
-        status: 401,
-      })
-    );
-  }
-
-  if (signal?.aborted) {
-    return Promise.reject(
-      new GroqApiError({
-        message: 'Aborted before upload',
-        status: 0,
-        isAborted: true,
-      })
-    );
-  }
-
+function buildGroqFormData(
+  wavBlob: Blob,
+  chunkIndex: number,
+  language: LectureLanguage,
+  includeTimestamps: boolean
+): FormData {
   const formData = new FormData();
   formData.append('file', wavBlob, `lecture-chunk-${chunkIndex + 1}.wav`);
   formData.append('model', GROQ_WHISPER_MODEL);
@@ -158,11 +134,46 @@ export function transcribeChunkWithGroq({
   if (language === 'ar' || language === 'en') {
     formData.append('language', language);
   }
+  return formData;
+}
+
+function parseGroqSuccessPayload(bodyText: string): GroqChunkTranscriptionResult {
+  const parsed = JSON.parse(bodyText) as {
+    text?: string;
+    segments?: Array<{ start?: number; end?: number; text?: string }>;
+  };
+  const text = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
+  const segments: GroqRawSegment[] = Array.isArray(parsed?.segments)
+    ? parsed.segments
+        .filter(
+          (s) =>
+            typeof s?.start === 'number' &&
+            typeof s?.end === 'number' &&
+            typeof s?.text === 'string' &&
+            s.text.trim().length > 0
+        )
+        .map((s) => ({
+          start: Number(s.start),
+          end: Number(s.end),
+          text: String(s.text).trim(),
+        }))
+    : [];
+  return { text, segments };
+}
+
+function uploadViaXhr(params: {
+  formData: FormData;
+  apiKey: string;
+  signal?: AbortSignal;
+  onUploadProgress?: (percent: number) => void;
+  onUploadFinished?: () => void;
+}): Promise<GroqChunkTranscriptionResult> {
+  const { formData, apiKey, signal, onUploadProgress, onUploadFinished } = params;
 
   return new Promise<GroqChunkTranscriptionResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', GROQ_TRANSCRIPTIONS_ENDPOINT, true);
-    xhr.setRequestHeader('Authorization', `Bearer ${cleanedKey}`);
+    xhr.setRequestHeader('Authorization', `Bearer ${apiKey}`);
 
     const handleAbortSignal = () => {
       xhr.abort();
@@ -193,27 +204,7 @@ export function transcribeChunkWithGroq({
 
       if (status >= 200 && status < 300) {
         try {
-          const parsed = JSON.parse(bodyText) as {
-            text?: string;
-            segments?: Array<{ start?: number; end?: number; text?: string }>;
-          };
-          const text = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
-          const segments: GroqRawSegment[] = Array.isArray(parsed?.segments)
-            ? parsed.segments
-                .filter(
-                  (s) =>
-                    typeof s?.start === 'number' &&
-                    typeof s?.end === 'number' &&
-                    typeof s?.text === 'string' &&
-                    s.text.trim().length > 0
-                )
-                .map((s) => ({
-                  start: Number(s.start),
-                  end: Number(s.end),
-                  text: String(s.text).trim(),
-                }))
-            : [];
-          resolve({ text, segments });
+          resolve(parseGroqSuccessPayload(bodyText));
         } catch (parseErr) {
           reject(
             new GroqApiError({
@@ -244,7 +235,7 @@ export function transcribeChunkWithGroq({
       cleanup();
       reject(
         new GroqApiError({
-          message: 'XMLHttpRequest failed with status 0 (network failure or CORS blocked request)',
+          message: 'XMLHttpRequest failed with status 0 (network drop, QUIC reset, or CORS block)',
           status: 0,
           isZeroStatusNetworkOrCors: true,
         })
@@ -264,4 +255,123 @@ export function transcribeChunkWithGroq({
 
     xhr.send(formData);
   });
+}
+
+async function uploadViaFetchFallback(params: {
+  formData: FormData;
+  apiKey: string;
+  signal?: AbortSignal;
+  onUploadFinished?: () => void;
+}): Promise<GroqChunkTranscriptionResult> {
+  const { formData, apiKey, signal, onUploadFinished } = params;
+  try {
+    onUploadFinished?.();
+    const response = await fetch(GROQ_TRANSCRIPTIONS_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: formData,
+      signal,
+    });
+
+    const bodyText = await response.text();
+    if (response.ok) {
+      return parseGroqSuccessPayload(bodyText);
+    }
+
+    const retryHeader = response.headers.get('retry-after');
+    const retryAfterSeconds =
+      response.status === 429 ? parseRetryAfterSeconds(retryHeader, bodyText) : null;
+
+    throw new GroqApiError({
+      message: `Groq HTTP ${response.status}: ${bodyText.slice(0, 400)}`,
+      status: response.status,
+      retryAfterSeconds,
+      responseBody: bodyText.slice(0, 600),
+    });
+  } catch (err) {
+    if (err instanceof GroqApiError) throw err;
+    if ((err as Error)?.name === 'AbortError' || signal?.aborted) {
+      throw new GroqApiError({
+        message: 'Upload aborted by user',
+        status: 0,
+        isAborted: true,
+      });
+    }
+    throw new GroqApiError({
+      message: `Fetch fallback failed: ${String((err as Error)?.message || err)}`,
+      status: 0,
+      isZeroStatusNetworkOrCors: true,
+    });
+  }
+}
+
+/**
+ * Upload a single <=25 MB WAV chunk to Groq's OpenAI-compatible transcriptions endpoint.
+ * Uses XHR for live upload progress, and automatically falls back to fetch() on transient status-0
+ * QUIC/XHR upload resets before surfacing a network/CORS error.
+ */
+export async function transcribeChunkWithGroq({
+  wavBlob,
+  chunkIndex,
+  apiKey,
+  language,
+  includeTimestamps = true,
+  signal,
+  onUploadProgress,
+  onUploadFinished,
+}: GroqTranscribeChunkParams): Promise<GroqChunkTranscriptionResult> {
+  const cleanedKey = sanitizeApiKey(apiKey);
+  if (!cleanedKey) {
+    throw new GroqApiError({
+      message: 'Groq API key is empty',
+      status: 401,
+    });
+  }
+
+  if (signal?.aborted) {
+    throw new GroqApiError({
+      message: 'Aborted before upload',
+      status: 0,
+      isAborted: true,
+    });
+  }
+
+  const xhrForm = buildGroqFormData(wavBlob, chunkIndex, language, includeTimestamps);
+
+  try {
+    return await uploadViaXhr({
+      formData: xhrForm,
+      apiKey: cleanedKey,
+      signal,
+      onUploadProgress,
+      onUploadFinished,
+    });
+  } catch (err) {
+    if (
+      err instanceof GroqApiError &&
+      !err.isAborted &&
+      err.isZeroStatusNetworkOrCors &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+    ) {
+      // Wait briefly and retry via native fetch() to recover from Chromium XHR/QUIC resets
+      await new Promise((resolve) => window.setTimeout(resolve, 1200));
+      if (signal?.aborted) {
+        throw new GroqApiError({
+          message: 'Aborted during retry',
+          status: 0,
+          isAborted: true,
+        });
+      }
+      const fetchForm = buildGroqFormData(wavBlob, chunkIndex, language, includeTimestamps);
+      return uploadViaFetchFallback({
+        formData: fetchForm,
+        apiKey: cleanedKey,
+        signal,
+        onUploadFinished,
+      });
+    }
+    throw err;
+  }
 }

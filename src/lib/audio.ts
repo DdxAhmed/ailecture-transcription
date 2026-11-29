@@ -6,9 +6,10 @@ export const TARGET_SAMPLE_RATE = 16000;
 export const OFFLINE_WINDOW_MAX_SECONDS = 30;
 export const OFFLINE_WINDOW_MIN_SEARCH_SECONDS = 25;
 
-// إعدادات تقطيع الوضع السريع Groq (~10 دقائق = ~18.31 MiB بصيغة WAV 16-bit 16kHz Mono، أقل بأمان من حد 25 MB)
-export const GROQ_WINDOW_MAX_SECONDS = 600;
-export const GROQ_WINDOW_MIN_SEARCH_SECONDS = 570;
+// إعدادات تقطيع الوضع السريع Groq (~4 دقائق = ~7.32 MiB / 7.68 MB بصيغة WAV 16-bit 16kHz Mono)
+// أصغر بكثير من حد 25 MB لتفادي انقطاع رفع Cloudflare/QUIC على الاتصالات المتوسطة وسرعة ظهور النص
+export const GROQ_WINDOW_MAX_SECONDS = 240;
+export const GROQ_WINDOW_MIN_SEARCH_SECONDS = 220;
 
 export class AudioProcessError extends Error {
   public readonly kind: 'DECODE_FAILED' | 'OUT_OF_MEMORY' | 'BROWSER_NOT_SUPPORTED';

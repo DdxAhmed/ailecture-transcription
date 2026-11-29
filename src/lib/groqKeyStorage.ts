@@ -15,7 +15,8 @@ export function getStoredGroqApiKey(): string {
 }
 
 export function saveGroqApiKey(rawKey: string): string {
-  const cleaned = rawKey.trim();
+  // Strip accidental surrounding quotes, whitespace, or stray newlines when pasting
+  const cleaned = rawKey.trim().replace(/^["']+|["']+$/g, '').replace(/\s+/g, '');
   try {
     if (typeof localStorage !== 'undefined') {
       if (cleaned) {

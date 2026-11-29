@@ -335,7 +335,7 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       engineOfflineDesc:
         'يعمل محلياً بالكامل داخل المتصفح (WebGPU / WASM) دون إرسال الصوت لأي خادم.',
       groqKeyReadyTitle: 'مفتاح Groq محفوظ في متصفحك',
-      groqKeyReadyDesc: 'يُقسَّم التسجيل تلقائياً إلى أجزاء ~10 دقائق (<25 م.ب) وتُرفع بالتتابع.',
+      groqKeyReadyDesc: 'يُقسَّم التسجيل تلقائياً إلى أجزاء ~4 دقائق (~7.6 م.ب) وتُرفع بالتتابع.',
       groqKeyMissingTitle: 'مفتاح Groq المجاني غير مُضاف بعد',
       groqKeyMissingDesc: 'أنشئ مفتاحاً مجانياً خلال دقيقة واحفظه في صفحة الإعدادات لتشغيل الوضع السريع.',
       manageKeyBtn: 'إدارة المفتاح',
@@ -363,7 +363,7 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       statusError: 'فشل',
       decodingTitle: 'جاري قراءة ومعالجة الملف الصوتي',
       decodingGroqNote:
-        'فكّ التشفير إلى 16 كيلوهرتز أحادي القناة وتجهيز مقاطع WAV بطول ~10 دقائق (<25 م.ب).',
+        'فكّ التشفير إلى 16 كيلوهرتز أحادي القناة وتجهيز مقاطع WAV بطول ~4 دقائق (~7.6 م.ب).',
       decodingOfflineNote: 'فكّ التشفير إلى 16 كيلوهرتز أحادي القناة لتشغيله في العامل الخلفي.',
       downloadingTitle: 'جاري تنزيل الموديل المحلي لأول مرة',
       downloadingOnceNote: 'يحدث هذا التنزيل مرة واحدة فقط، وبعدها يعمل الموديل دون إنترنت.',
@@ -626,7 +626,7 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       engineOfflineDesc:
         'Runs 100% locally in your browser (WebGPU / WASM) without uploading audio anywhere.',
       groqKeyReadyTitle: 'Groq API key saved in this browser',
-      groqKeyReadyDesc: 'Audio is split into ~10-minute WAV chunks (<25 MB) and uploaded sequentially.',
+      groqKeyReadyDesc: 'Audio is split into ~4-minute WAV chunks (~7.6 MB) and uploaded sequentially.',
       groqKeyMissingTitle: 'Groq API key not configured yet',
       groqKeyMissingDesc: 'Create a free key in one minute and save it in Settings to use Fast Mode.',
       manageKeyBtn: 'Manage Key',
@@ -654,7 +654,7 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       statusError: 'Failed',
       decodingTitle: 'Decoding & preparing audio file',
       decodingGroqNote:
-        'Converting to 16 kHz mono and preparing ~10-minute WAV chunks safely under 25 MB.',
+        'Converting to 16 kHz mono and preparing ~4-minute WAV chunks (~7.6 MB each).',
       decodingOfflineNote: 'Converting to 16 kHz mono Float32 for the local Web Worker.',
       downloadingTitle: 'Downloading on-device model (first use only)',
       downloadingOnceNote: 'Cached in your browser after first download so future runs work offline.',

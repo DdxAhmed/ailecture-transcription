@@ -12,6 +12,10 @@ function resolveBasePath(command: 'build' | 'serve'): string {
   if (process.env.VITE_BASE_PATH) {
     return process.env.VITE_BASE_PATH;
   }
+  // Vercel يستضيف التطبيق على الجذر "/" مباشرة
+  if (process.env.VERCEL) {
+    return '/';
+  }
   const ghRepo = process.env.GITHUB_REPOSITORY?.split('/')[1];
   if (ghRepo) {
     // إذا كان المستودع من نوع <username>.github.io فالمسار الأساسي هو "/"
