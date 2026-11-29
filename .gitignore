@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.aeo/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+*.local
