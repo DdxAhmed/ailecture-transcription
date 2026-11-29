@@ -11,8 +11,7 @@ export interface HistoryLoadResult {
 function normalizeStoredLanguage(raw: unknown): LectureLanguage {
   if (raw === 'ar') return 'ar';
   if (raw === 'en') return 'en';
-  if (raw === 'auto') return 'auto';
-  return 'mixed';
+  return 'auto';
 }
 
 function sanitizeStoredSession(raw: Record<string, unknown>): TranscriptSession | null {
@@ -61,6 +60,7 @@ function sanitizeStoredSession(raw: Record<string, unknown>): TranscriptSession 
     status: raw.status === 'cancelled' ? 'cancelled' : 'completed',
     modelUsed: typeof raw.modelUsed === 'string' ? raw.modelUsed : 'whisper-large-v3-turbo',
     audioLanguage: normalizeStoredLanguage(raw.audioLanguage),
+    audioModeUsed: raw.audioModeUsed === 'optimized' ? 'optimized' : 'original',
     transcript: raw.transcript,
     segments,
     wordCount: typeof raw.wordCount === 'number' ? raw.wordCount : 0,

@@ -1,20 +1,46 @@
-import type { AudioWindow } from '../types';
+import { convertChannelsToMonoSafely } from './audioPreprocessor';
+import type { AudioWindow, GroqAccountTier } from '../types';
 
 export const TARGET_SAMPLE_RATE = 16000;
 
 /**
- * Groq Whisper file & chunking constants:
- * - Groq natively decodes flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm up to 25 MB.
- * - Recordings <= 18 MiB and <= 10 minutes in a Groq-native format are sent directly without
- *   client-side re-encoding so original acoustic fidelity is preserved 100%.
- * - Longer or larger recordings are decoded cleanly to 16 kHz mono PCM (without gain distortion)
- *   and split at natural speech pauses (~4-minute windows = ~7.32 MiB WAV) with a 1.5s overlap.
+ * Documented Groq Speech-to-Text Tier Limits & Billing Constants:
+ * - Free Tier: 25 MB max request size (24 MiB safe payload budget after multipart headers).
+ * - Developer Tier: 100 MB max request size (95 MiB safe payload budget).
+ * - Minimum billed duration: 10 seconds per transcription request.
  */
-export const DIRECT_UPLOAD_MAX_BYTES = 18 * 1024 * 1024;
-export const DIRECT_UPLOAD_MAX_SECONDS = 600;
+export const GROQ_FREE_TIER_LIMIT_MB = 25;
+export const GROQ_DEV_TIER_LIMIT_MB = 100;
+export const GROQ_MIN_BILLED_SECONDS = 10;
 
-export const GROQ_WINDOW_MAX_SECONDS = 240;
-export const GROQ_WINDOW_MIN_SEARCH_SECONDS = 210;
+export function getGroqTierLimitBytes(tier: GroqAccountTier): number {
+  return (tier === 'developer' ? GROQ_DEV_TIER_LIMIT_MB : GROQ_FREE_TIER_LIMIT_MB) * 1024 * 1024;
+}
+
+export function getSafeDirectUploadBytes(tier: GroqAccountTier): number {
+  return (tier === 'developer' ? 95 : 24) * 1024 * 1024;
+}
+
+/**
+ * Calculate actual Groq billed seconds given an array of request audio durations,
+ * accounting for Groq's 10-second minimum charge per API request.
+ */
+export function calculateGroqBilledSeconds(requestDurationsSec: number[]): number {
+  let total = 0;
+  for (const dur of requestDurationsSec) {
+    if (dur > 0) {
+      total += Math.max(GROQ_MIN_BILLED_SECONDS, Math.ceil(dur));
+    }
+  }
+  return total;
+}
+
+/**
+ * When chunking IS required (file exceeds tier limit), use 10-minute lossless FLAC chunks
+ * (~9–11 MB per 10-minute 16 kHz mono FLAC chunk) to minimize request count and boundary seams.
+ */
+export const GROQ_FLAC_CHUNK_MAX_SECONDS = 600;
+export const GROQ_FLAC_CHUNK_MIN_SEARCH_SECONDS = 545;
 export const CHUNK_OVERLAP_SECONDS = 1.5;
 
 export const GROQ_NATIVE_EXTENSIONS = [
@@ -58,22 +84,14 @@ type WebkitWindow = Window &
   };
 
 /**
- * Check whether an uploaded file can be sent directly to Groq in a single request
- * without any client-side decoding or WAV conversion.
+ * Check whether the original uploaded file can be sent directly to Groq in a SINGLE request
+ * without any client-side re-encoding or chunking.
  */
 export function canSendAudioFileDirectlyToGroq(
   file: Pick<File, 'name' | 'size' | 'type'>,
-  durationSeconds: number | null
+  tier: GroqAccountTier = 'free'
 ): boolean {
-  if (!file || file.size <= 0 || file.size > DIRECT_UPLOAD_MAX_BYTES) {
-    return false;
-  }
-  if (
-    durationSeconds === null ||
-    !Number.isFinite(durationSeconds) ||
-    durationSeconds <= 0 ||
-    durationSeconds > DIRECT_UPLOAD_MAX_SECONDS
-  ) {
+  if (!file || file.size <= 0 || file.size > getSafeDirectUploadBytes(tier)) {
     return false;
   }
   const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
@@ -123,21 +141,10 @@ export function mixBufferToMono(audioBuffer: {
   length: number;
   getChannelData: (channel: number) => Float32Array;
 }): Float32Array {
-  const numChannels = audioBuffer.numberOfChannels;
-  const length = audioBuffer.length;
-  if (numChannels === 1) {
-    return new Float32Array(audioBuffer.getChannelData(0));
-  }
-
-  const mono = new Float32Array(length);
-  const scale = 1 / numChannels;
-  for (let ch = 0; ch < numChannels; ch++) {
-    const channelData = audioBuffer.getChannelData(ch);
-    for (let i = 0; i < length; i++) {
-      mono[i] += channelData[i] * scale;
-    }
-  }
-  return mono;
+  return convertChannelsToMonoSafely({
+    sampleRate: TARGET_SAMPLE_RATE,
+    ...audioBuffer,
+  });
 }
 
 export function resampleLinearMono(
@@ -150,37 +157,55 @@ export function resampleLinearMono(
   targetRate: number = TARGET_SAMPLE_RATE
 ): Float32Array {
   const srcRate = audioBuffer.sampleRate;
-  const srcLength = audioBuffer.length;
-  const numChannels = audioBuffer.numberOfChannels;
+  const monoSrc =
+    audioBuffer.numberOfChannels > 1
+      ? convertChannelsToMonoSafely(audioBuffer)
+      : audioBuffer.getChannelData(0);
+  const srcLength = monoSrc.length;
+  if (srcRate === targetRate) {
+    return new Float32Array(monoSrc);
+  }
+
   const ratio = srcRate / targetRate;
   const targetLength = Math.max(1, Math.round(srcLength / ratio));
   const out = new Float32Array(targetLength);
 
-  const channels: Float32Array[] = [];
-  for (let ch = 0; ch < numChannels; ch++) {
-    channels.push(audioBuffer.getChannelData(ch));
+  // When downsampling (ratio > 1), apply a boxcar/triangular anti-aliasing kernel over [srcPos - ratio/2, srcPos + ratio/2]
+  // to avoid high-frequency aliasing into speech formants when OfflineAudioContext isn't used.
+  if (ratio > 1.05) {
+    const halfWin = ratio * 0.5;
+    for (let i = 0; i < targetLength; i++) {
+      const center = i * ratio;
+      const sStart = Math.max(0, Math.floor(center - halfWin));
+      const sEnd = Math.min(srcLength - 1, Math.ceil(center + halfWin));
+      let acc = 0;
+      let weightSum = 0;
+      for (let j = sStart; j <= sEnd; j++) {
+        const w = Math.max(0, 1 - Math.abs(j - center) / (halfWin + 0.5));
+        acc += monoSrc[j] * w;
+        weightSum += w;
+      }
+      out[i] = weightSum > 0 ? acc / weightSum : monoSrc[Math.min(srcLength - 1, Math.round(center))];
+    }
+    return out;
   }
-  const invCh = 1 / numChannels;
 
   for (let i = 0; i < targetLength; i++) {
     const srcPos = i * ratio;
     const idx0 = Math.floor(srcPos);
     const idx1 = Math.min(srcLength - 1, idx0 + 1);
     const frac = srcPos - idx0;
-
-    let s0 = 0;
-    let s1 = 0;
-    for (let ch = 0; ch < numChannels; ch++) {
-      s0 += channels[ch][idx0];
-      s1 += channels[ch][idx1];
-    }
-    out[i] = (s0 * (1 - frac) + s1 * frac) * invCh;
+    out[i] = monoSrc[idx0] * (1 - frac) + monoSrc[idx1] * frac;
   }
 
   return out;
 }
 
-export async function decodeAudioTo16kHzMono(file: File): Promise<Float32Array> {
+/**
+ * Decode an uploaded audio File at its native sample rate & channel layout so Audio Inspection
+ * sees the genuine original sample rate, channels, stereo phase, peak, and silence profile.
+ */
+export async function decodeNativeAudioBuffer(file: File): Promise<AudioBuffer> {
   if (!file || file.size === 0) {
     throw new AudioProcessError('DECODE_FAILED', 'Selected file is empty (0 bytes).');
   }
@@ -202,13 +227,7 @@ export async function decodeAudioTo16kHzMono(file: File): Promise<Float32Array> 
     throw new AudioProcessError('DECODE_FAILED', `Failed to read file bytes: ${msg}`, err);
   }
 
-  let audioCtx: AudioContext;
-  try {
-    audioCtx = new AudioCtx({ sampleRate: TARGET_SAMPLE_RATE });
-  } catch {
-    audioCtx = new AudioCtx();
-  }
-
+  const audioCtx = new AudioCtx();
   let decodedBuffer: AudioBuffer;
   try {
     decodedBuffer = await new Promise<AudioBuffer>((resolve, reject) => {
@@ -239,50 +258,66 @@ export async function decodeAudioTo16kHzMono(file: File): Promise<Float32Array> 
   if (!decodedBuffer || decodedBuffer.length === 0) {
     throw new AudioProcessError('DECODE_FAILED', 'Audio decoded to 0 samples.');
   }
-
-  try {
-    if (decodedBuffer.sampleRate === TARGET_SAMPLE_RATE) {
-      return mixBufferToMono(decodedBuffer);
-    }
-
-    const targetLength = Math.max(1, Math.round(decodedBuffer.duration * TARGET_SAMPLE_RATE));
-    const OfflineCtx = win.OfflineAudioContext || win.webkitOfflineAudioContext;
-
-    if (OfflineCtx) {
-      try {
-        const offline = new OfflineCtx(1, targetLength, TARGET_SAMPLE_RATE);
-        const source = offline.createBufferSource();
-        source.buffer = decodedBuffer;
-        source.connect(offline.destination);
-        source.start(0);
-        const rendered = await offline.startRendering();
-        return new Float32Array(rendered.getChannelData(0));
-      } catch {
-        return resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
-      }
-    }
-
-    return resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
-  } catch (err) {
-    throw new AudioProcessError(
-      'OUT_OF_MEMORY',
-      `Resampling to 16 kHz mono ran out of memory: ${String((err as Error)?.message || err)}`,
-      err
-    );
-  }
+  return decodedBuffer;
 }
 
 /**
- * VAD-aware speech-boundary chunker with configurable overlap lead-in.
- * Searches for the quietest 50ms speech pause near the end of each ~4-minute window
- * and includes a 1.5s lead-in overlap on chunks > 0 so boundary words are never cut off,
- * while tracking `logicalStart` to preserve exact original recording timestamps.
+ * Resample a native AudioBuffer cleanly to 16 kHz mono using browser band-limited OfflineAudioContext
+ * after safe phase-aware mono conversion.
+ */
+export async function resampleAudioBufferTo16kMono(decodedBuffer: AudioBuffer): Promise<Float32Array> {
+  const monoNative = convertChannelsToMonoSafely(decodedBuffer);
+  if (decodedBuffer.sampleRate === TARGET_SAMPLE_RATE) {
+    return monoNative;
+  }
+
+  const win = window as WebkitWindow;
+  const OfflineCtx = win.OfflineAudioContext || win.webkitOfflineAudioContext;
+  const targetLength = Math.max(1, Math.round(decodedBuffer.duration * TARGET_SAMPLE_RATE));
+
+  if (OfflineCtx) {
+    try {
+      const offline = new OfflineCtx(1, targetLength, TARGET_SAMPLE_RATE);
+      const monoBuf = offline.createBuffer(1, monoNative.length, decodedBuffer.sampleRate);
+      monoBuf.getChannelData(0).set(monoNative);
+      const source = offline.createBufferSource();
+      source.buffer = monoBuf;
+      source.connect(offline.destination);
+      source.start(0);
+      const rendered = await offline.startRendering();
+      return new Float32Array(rendered.getChannelData(0));
+    } catch {
+      // fall through to anti-aliased JS resampler
+    }
+  }
+
+  return resampleLinearMono(
+    {
+      sampleRate: decodedBuffer.sampleRate,
+      length: monoNative.length,
+      numberOfChannels: 1,
+      getChannelData: () => monoNative,
+    },
+    TARGET_SAMPLE_RATE
+  );
+}
+
+export async function decodeAudioTo16kHzMono(file: File): Promise<Float32Array> {
+  const decoded = await decodeNativeAudioBuffer(file);
+  return resampleAudioBufferTo16kMono(decoded);
+}
+
+/**
+ * Speech-pause-aligned chunker used ONLY when a recording exceeds the applicable file-size limit:
+ * - Searches for the quietest 50ms pause near the end of each ~10-minute window.
+ * - Includes a 1.5s lead-in overlap on chunks > 0 so boundary words are never cut off.
+ * - Absorbs any short trailing tail (< 20s) into the final chunk to avoid Groq's 10s minimum-billed penalty!
  */
 export function splitAudioIntoWindows(
   samples: Float32Array,
   sampleRate: number = TARGET_SAMPLE_RATE,
-  maxSeconds: number = GROQ_WINDOW_MAX_SECONDS,
-  minSearchSeconds: number = GROQ_WINDOW_MIN_SEARCH_SECONDS,
+  maxSeconds: number = GROQ_FLAC_CHUNK_MAX_SECONDS,
+  minSearchSeconds: number = GROQ_FLAC_CHUNK_MIN_SEARCH_SECONDS,
   overlapSeconds: number = CHUNK_OVERLAP_SECONDS
 ): AudioWindow[] {
   const totalSamples = samples.length;
@@ -291,7 +326,8 @@ export function splitAudioIntoWindows(
   const maxSamples = maxSeconds * sampleRate;
   const minSearchSamples = Math.min(maxSamples, Math.max(0, minSearchSeconds * sampleRate));
   const overlapSamples = Math.max(0, Math.floor(overlapSeconds * sampleRate));
-  const frameSamples = Math.floor(0.05 * sampleRate); // 50ms energy frame
+  const minTailSamples = 20 * sampleRate; // Avoid tiny < 20s tail requests (10s min billing!)
+  const frameSamples = Math.floor(0.05 * sampleRate);
 
   const windows: AudioWindow[] = [];
   let logicalCursor = 0;
@@ -301,7 +337,8 @@ export function splitAudioIntoWindows(
       logicalCursor === 0 ? 0 : Math.max(0, logicalCursor - overlapSamples);
     const remainingFromStart = totalSamples - startWithOverlap;
 
-    if (remainingFromStart <= maxSamples) {
+    // Absorb remaining audio if it fits within maxSamples + minTailSamples
+    if (remainingFromStart <= maxSamples + minTailSamples) {
       windows.push({
         start: startWithOverlap,
         end: totalSamples,
@@ -327,8 +364,8 @@ export function splitAudioIntoWindows(
       }
     }
 
-    if (totalSamples - bestCut < sampleRate * 2) {
-      bestCut = searchEnd;
+    if (totalSamples - bestCut < minTailSamples) {
+      bestCut = totalSamples;
     }
 
     windows.push({

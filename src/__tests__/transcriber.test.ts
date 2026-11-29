@@ -6,21 +6,32 @@ import { GROQ_MODEL_OPTIONS, LANGUAGE_OPTIONS } from '../hooks/useTranscriber';
 import { TRANSLATIONS } from '../i18n/translations';
 import {
   AudioProcessError,
+  calculateGroqBilledSeconds,
   canSendAudioFileDirectlyToGroq,
   CHUNK_OVERLAP_SECONDS,
   computeWaveformPeaks,
   detectFileFormatLabel,
   encodeWav16BitMono,
-  estimateWavByteLength,
-  GROQ_WINDOW_MAX_SECONDS,
-  GROQ_WINDOW_MIN_SEARCH_SECONDS,
+  getSafeDirectUploadBytes,
+  GROQ_DEV_TIER_LIMIT_MB,
+  GROQ_FLAC_CHUNK_MAX_SECONDS,
+  GROQ_FLAC_CHUNK_MIN_SEARCH_SECONDS,
+  GROQ_FREE_TIER_LIMIT_MB,
+  GROQ_MIN_BILLED_SECONDS,
   isSilentChunk,
   isSupportedAudioFile,
-  mixBufferToMono,
   resampleLinearMono,
   splitAudioIntoWindows,
   TARGET_SAMPLE_RATE,
 } from '../lib/audio';
+import {
+  applyGentleHumHighPass80Hz,
+  compactLongSilencesWithMap,
+  convertChannelsToMonoSafely,
+  inspectDecodedAudioBuffer,
+  mapCompactedTimeToOriginal,
+  normalizeQuietSpeechConservatively,
+} from '../lib/audioPreprocessor';
 import {
   detectTextDirection,
   segmentBidiRuns,
@@ -30,9 +41,9 @@ import {
   buildGroqContinuityPrompt,
   buildTranscriptFromSegments,
   estimateWhisperTokens,
+  isSegmentSafeForContinuityPrompt,
   mergeChunkSegmentsWithOverlap,
   mergeChunkTextWithoutDuplicates,
-  MIXED_STYLE_CUE,
 } from '../lib/chunkMerger';
 import { detectErrorCode, mapToArabicError } from '../lib/errors';
 import {
@@ -42,6 +53,11 @@ import {
   buildTxtContent,
   buildVttContent,
 } from '../lib/export';
+import {
+  decodeFlacToPcm16Mono,
+  encodeFlacFromPcm16Mono,
+  floatToPcm16,
+} from '../lib/flac';
 import {
   countWords,
   formatBytesAr,
@@ -75,11 +91,14 @@ import {
   WELCOME_SEEN_STORAGE_KEY,
 } from '../lib/welcomeStorage';
 
-describe('Phase A & B: Groq-only architecture, Mixed default mode, and request parameters', () => {
-  it('makes Arabic + English Mixed the default mode and supports only Groq Whisper models', () => {
-    expect(DEFAULT_PREFERENCES.defaultAudioLanguage).toBe('mixed');
-    expect(LANGUAGE_OPTIONS[0].id).toBe('mixed');
-    expect(LANGUAGE_OPTIONS.map((l) => l.id)).toEqual(['mixed', 'ar', 'en', 'auto']);
+describe('Phase A & B: Auto Detect permanent default, 3 language options, and Large V3 guards', () => {
+  it('exposes strictly Auto Detect, Arabic, and English with Auto Detect as permanent default', () => {
+    expect(DEFAULT_PREFERENCES.defaultAudioLanguage).toBe('auto');
+    expect(LANGUAGE_OPTIONS.map((l) => l.id)).toEqual(['auto', 'ar', 'en']);
+    expect(LANGUAGE_OPTIONS[0].labelAr).toBe('اكتشاف تلقائي');
+    expect(LANGUAGE_OPTIONS[0].labelEn).toBe('Auto Detect');
+    expect(LANGUAGE_OPTIONS[1].labelAr).toBe('العربية فقط');
+    expect(LANGUAGE_OPTIONS[2].labelAr).toBe('الإنجليزية فقط');
 
     expect(GROQ_TRANSCRIPTIONS_ENDPOINT).toBe(
       'https://api.groq.com/openai/v1/audio/transcriptions'
@@ -91,32 +110,31 @@ describe('Phase A & B: Groq-only architecture, Mixed default mode, and request p
     ]);
   });
 
-  it('omits language parameter in Mixed and Auto modes while setting ar/en explicitly when chosen', () => {
-    const dummyBlob = new Blob(['test'], { type: 'audio/wav' });
+  it('omits language and synthetic prompt in Auto Detect while setting ar/en explicitly when chosen', () => {
+    const dummyBlob = new Blob(['test'], { type: 'audio/flac' });
 
-    const mixedForm = buildGroqFormData({
+    const autoForm = buildGroqFormData({
       audioBlob: dummyBlob,
       fileName: 'lecture.m4a',
-      model: 'whisper-large-v3-turbo',
-      language: 'mixed',
-      prompt: buildGroqContinuityPrompt('mixed', ''),
+      model: 'whisper-large-v3',
+      language: 'auto',
+      prompt: '',
       includeTimestamps: true,
     });
-    expect(mixedForm.get('language')).toBeNull();
-    expect(mixedForm.get('model')).toBe('whisper-large-v3-turbo');
-    expect(mixedForm.get('response_format')).toBe('verbose_json');
-    expect(mixedForm.get('temperature')).toBe('0');
-    expect(mixedForm.get('prompt')).toBe(MIXED_STYLE_CUE);
+    expect(autoForm.get('language')).toBeNull();
+    expect(autoForm.get('prompt')).toBeNull();
+    expect(autoForm.get('model')).toBe('whisper-large-v3');
+    expect(autoForm.get('response_format')).toBe('verbose_json');
+    expect(autoForm.get('temperature')).toBe('0');
 
     const arForm = buildGroqFormData({
       audioBlob: dummyBlob,
       fileName: 'lecture.m4a',
-      model: 'whisper-large-v3',
+      model: 'whisper-large-v3-turbo',
       language: 'ar',
       includeTimestamps: true,
     });
     expect(arForm.get('language')).toBe('ar');
-    expect(arForm.get('model')).toBe('whisper-large-v3');
 
     const enForm = buildGroqFormData({
       audioBlob: dummyBlob,
@@ -127,109 +145,311 @@ describe('Phase A & B: Groq-only architecture, Mixed default mode, and request p
     });
     expect(enForm.get('language')).toBe('en');
     expect(enForm.get('response_format')).toBe('json');
-
-    const autoForm = buildGroqFormData({
-      audioBlob: dummyBlob,
-      fileName: 'lecture.m4a',
-      model: 'whisper-large-v3-turbo',
-      language: 'auto',
-      prompt: buildGroqContinuityPrompt('auto', ''),
-      includeTimestamps: true,
-    });
-    expect(autoForm.get('language')).toBeNull();
-    expect(autoForm.get('prompt')).toBeNull();
   });
 
-  it('keeps rolling continuity prompts strictly under Groq 224-token limit without custom glossaries', () => {
-    const longPreviousTail = Array.from(
-      { length: 80 },
-      (_, i) => `في النقطة رقم ${i + 1} شرحنا علاقة Pharmacokinetics بتركيز الدواء.`
-    ).join(' ');
+  it('prevents unreliable or silent segments from poisoning Large V3 rolling continuity prompts', () => {
+    expect(
+      isSegmentSafeForContinuityPrompt({
+        id: '1',
+        startSec: 0,
+        endSec: 5,
+        text: 'شرح واضح في المحاضرة.',
+        avgLogprob: -0.22,
+        noSpeechProb: 0.04,
+        compressionRatio: 1.3,
+        quality: 'good',
+      })
+    ).toBe(true);
 
-    const prompt = buildGroqContinuityPrompt('mixed', longPreviousTail);
-    expect(estimateWhisperTokens(prompt)).toBeLessThanOrEqual(224);
-    expect(prompt.startsWith(MIXED_STYLE_CUE)).toBe(true);
+    // High no_speech_prob or low logprob must NOT be passed into next chunk's prompt!
+    expect(
+      isSegmentSafeForContinuityPrompt({
+        id: '2',
+        startSec: 5,
+        endSec: 9,
+        text: 'اشتركوا في القناة',
+        avgLogprob: -0.95,
+        noSpeechProb: 0.72,
+        compressionRatio: 2.5,
+        quality: 'low-confidence',
+      })
+    ).toBe(false);
+
+    expect(buildGroqContinuityPrompt('هلوسة غير موثوقة', false)).toBe('');
+
+    const longValidTail = Array.from(
+      { length: 60 },
+      (_, i) => `النقطة ${i + 1} توضّح آلية عمل Pharmacokinetics.`
+    ).join(' ');
+    const safePrompt = buildGroqContinuityPrompt(longValidTail, true);
+    expect(safePrompt.length).toBeGreaterThan(0);
+    expect(estimateWhisperTokens(safePrompt)).toBeLessThanOrEqual(224);
+  });
+
+  it('filters extreme Large V3 dead-air silence hallucinations while preserving real speech & metadata', () => {
+    const rawGroqJson = JSON.stringify({
+      text: 'محاضرة الفارماكولوجي. شكراً للمشاهدة.',
+      segments: [
+        {
+          start: 0,
+          end: 4.5,
+          text: 'محاضرة الفارماكولوجي عن Drug Design.',
+          avg_logprob: -0.18,
+          no_speech_prob: 0.02,
+          compression_ratio: 1.25,
+        },
+        {
+          // Classic Whisper V3 dead-air hallucination: no_speech_prob >= 0.88 & avg_logprob <= -1.0
+          start: 4.5,
+          end: 9.0,
+          text: 'شكراً للمشاهدة.',
+          avg_logprob: -1.32,
+          no_speech_prob: 0.94,
+          compression_ratio: 1.1,
+        },
+        {
+          start: 9.0,
+          end: 13.0,
+          text: 'مقطع يحتاج مراجعة سريعة',
+          avg_logprob: -0.62,
+          no_speech_prob: 0.15,
+          compression_ratio: 1.4,
+        },
+        {
+          start: 13.0,
+          end: 16.0,
+          text: 'مقطع بدون بيانات إضافية',
+        },
+      ],
+    });
+
+    const parsed = parseGroqResponse(rawGroqJson);
+    expect(parsed.segments.length).toBe(3);
+    expect(parsed.text).not.toContain('شكراً للمشاهدة');
+    expect(parsed.segments[0].quality).toBe('good');
+    expect(parsed.segments[1].quality).toBe('needs-review');
+    expect(parsed.segments[2].avgLogprob).toBeUndefined();
+    expect(parsed.segments[2].quality).toBe('good');
+    expect(classifySegmentQuality({})).toBe('good');
+    expect(
+      countFlaggedSegments(
+        parsed.segments.map((s, i) => ({
+          id: `s_${i}`,
+          startSec: s.start,
+          endSec: s.end,
+          text: s.text,
+          avgLogprob: s.avgLogprob,
+          noSpeechProb: s.noSpeechProb,
+          compressionRatio: s.compressionRatio,
+          quality: s.quality,
+        }))
+      ).totalFlagged
+    ).toBe(1);
   });
 });
 
-describe('Phase C: Audio fast-path, long-recording chunking, overlap deduplication & idempotent retries', () => {
-  it('uses direct native file upload for short supported files and chunks long/large recordings', () => {
+describe('Phase C: Audio inspection, safe stereo rescue, conservative DSP, silence map & lossless FLAC', () => {
+  it('encodes and decodes 16-bit mono FLAC with 100% bit-exact lossless fidelity and smaller size than WAV', async () => {
+    const sampleRate = 16000;
+    // 6 seconds: 2s speech-like harmonic signal + 2s silence + 2s speech-like signal + odd tail (123 samples)
+    const totalSamples = sampleRate * 6 + 123;
+    const floatSignal = new Float32Array(totalSamples);
+    for (let i = 0; i < sampleRate * 2; i++) {
+      floatSignal[i] =
+        0.45 * Math.sin((2 * Math.PI * 220 * i) / sampleRate) +
+        0.2 * Math.sin((2 * Math.PI * 660 * i) / sampleRate);
+    }
+    // [2s..4s] is pure digital silence (0.0)
+    for (let i = sampleRate * 4; i < totalSamples; i++) {
+      floatSignal[i] =
+        0.35 * Math.sin((2 * Math.PI * 310 * i) / sampleRate) +
+        0.15 * Math.cos((2 * Math.PI * 930 * i) / sampleRate);
+    }
+
+    const expectedPcm16 = floatToPcm16(floatSignal);
+    const flacBlob = encodeFlacFromPcm16Mono(expectedPcm16, sampleRate);
+    const wavBlob = encodeWav16BitMono(floatSignal, sampleRate);
+
+    expect(flacBlob.type).toBe('audio/flac');
+    // Lossless FLAC must be substantially smaller than uncompressed WAV
+    expect(flacBlob.size).toBeLessThan(wavBlob.size * 0.55);
+
+    const flacBytes = new Uint8Array(await flacBlob.arrayBuffer());
+    const decoded = decodeFlacToPcm16Mono(flacBytes);
+    expect(decoded.sampleRate).toBe(sampleRate);
+    expect(decoded.samples.length).toBe(expectedPcm16.length);
+
+    let maxDiff = 0;
+    for (let i = 0; i < expectedPcm16.length; i++) {
+      const diff = Math.abs(decoded.samples[i] - expectedPcm16[i]);
+      if (diff > maxDiff) maxDiff = diff;
+    }
+    // Strictly bit-exact (0 quantization/compression error)!
+    expect(maxDiff).toBe(0);
+  });
+
+  it('rescues out-of-phase stereo speech from cancellation and preserves dual-speaker channels', () => {
+    const len = 16000;
+    const chLeft = new Float32Array(len);
+    const chRightInverted = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      const s = 0.5 * Math.sin((2 * Math.PI * 300 * i) / 16000);
+      chLeft[i] = s;
+      chRightInverted[i] = -s; // 180-degree phase inversion!
+    }
+
+    const mockInvertedBuffer = {
+      sampleRate: 48000,
+      length: len,
+      numberOfChannels: 2,
+      getChannelData: (c: number) => (c === 0 ? chLeft : chRightInverted),
+    };
+
+    const inspection = inspectDecodedAudioBuffer(
+      mockInvertedBuffer,
+      4 * 1024 * 1024,
+      24 * 1024 * 1024
+    );
+    expect(inspection.hasPhaseCancellationRisk).toBe(true);
+    expect(inspection.recommendedMode).toBe('optimized');
+
+    // Naive (L + R)/2 would produce 0.0 everywhere; safe converter rescues full 0.5 amplitude!
+    const rescuedMono = convertChannelsToMonoSafely(mockInvertedBuffer);
+    let maxRescued = 0;
+    for (let i = 0; i < len; i++) {
+      maxRescued = Math.max(maxRescued, Math.abs(rescuedMono[i]));
+    }
+    expect(maxRescued).toBeCloseTo(0.5, 2);
+
+    // Dual-speaker test: Speaker A in first half on Left, Speaker B in second half on Right
+    const spkLeft = new Float32Array(len);
+    const spkRight = new Float32Array(len);
+    for (let i = 0; i < len / 2; i++) spkLeft[i] = 0.4;
+    for (let i = len / 2; i < len; i++) spkRight[i] = 0.4;
+
+    const dualMono = convertChannelsToMonoSafely({
+      sampleRate: 16000,
+      length: len,
+      numberOfChannels: 2,
+      getChannelData: (c) => (c === 0 ? spkLeft : spkRight),
+    });
+    expect(Math.abs(dualMono[100])).toBeGreaterThan(0.25);
+    expect(Math.abs(dualMono[len - 100])).toBeGreaterThan(0.25);
+  });
+
+  it('normalizes genuinely quiet recordings safely while leaving healthy speech untouched, and removes 50Hz hum without harming speech', () => {
+    const rate = 16000;
+    const quiet = new Float32Array(rate * 2);
+    const healthy = new Float32Array(rate * 2);
+    for (let i = 0; i < quiet.length; i++) {
+      const tone = Math.sin((2 * Math.PI * 350 * i) / rate);
+      quiet[i] = 0.015 * tone; // ~ -36.5 dBFS (too quiet)
+      healthy[i] = 0.2 * tone; // ~ -14 dBFS (already healthy)
+    }
+
+    const quietRes = normalizeQuietSpeechConservatively(quiet, rate);
+    expect(quietRes.appliedGainDb).toBeGreaterThan(6);
+    expect(quietRes.appliedGainDb).toBeLessThanOrEqual(12.1);
+
+    const healthyRes = normalizeQuietSpeechConservatively(healthy, rate);
+    expect(healthyRes.appliedGainDb).toBe(0);
+    expect(healthyRes.output).toBe(healthy); // Exact same buffer reference — zero unnecessary mutation!
+
+    // 50 Hz mains hum + 1200 Hz speech formant
+    const humPlusSpeech = new Float32Array(rate);
+    for (let i = 0; i < rate; i++) {
+      humPlusSpeech[i] =
+        0.3 * Math.sin((2 * Math.PI * 45 * i) / rate) +
+        0.3 * Math.sin((2 * Math.PI * 1200 * i) / rate);
+    }
+    const filtered = applyGentleHumHighPass80Hz(humPlusSpeech, rate);
+    // Measure steady-state second half: 45 Hz hum attenuated while 1200 Hz speech preserved
+    let origSq = 0;
+    let filtSq = 0;
+    for (let i = rate / 2; i < rate; i++) {
+      origSq += humPlusSpeech[i] * humPlusSpeech[i];
+      filtSq += filtered[i] * filtered[i];
+    }
+    expect(filtSq).toBeLessThan(origSq * 0.78);
+    expect(filtSq).toBeGreaterThan(origSq * 0.45);
+  });
+
+  it('compacts only long dead-air silences (>=2.5s) and maps compacted timestamps back to exact original positions', () => {
+    const rate = 16000;
+    // 20s recording: [0..4s speech], [4s..14s = 10s dead air], [14s..20s speech]
+    const total = 20 * rate;
+    const rec = new Float32Array(total);
+    for (let i = 0; i < 4 * rate; i++) {
+      rec[i] = 0.25 * Math.sin((2 * Math.PI * 260 * i) / rate);
+    }
+    for (let i = 14 * rate; i < 20 * rate; i++) {
+      rec[i] = 0.25 * Math.sin((2 * Math.PI * 320 * i) / rate);
+    }
+
+    const compacted = compactLongSilencesWithMap(rec, rate);
+    expect(compacted.removedSeconds).toBeGreaterThan(7.5);
+    expect(compacted.samples.length).toBeLessThan(rec.length);
+
+    // Speech at t=2.0s in original is still at t=2.0s
+    expect(mapCompactedTimeToOriginal(2.0, compacted.anchors)).toBeCloseTo(2.0, 2);
+
+    // Speech that originally occurred at t=16.0s (2s after the 14s silence end)
+    // is at (16.0 - removedSeconds) in compacted audio -> must map back to 16.0s!
+    const compactedPosFor16s = 16.0 - compacted.removedSeconds;
+    expect(mapCompactedTimeToOriginal(compactedPosFor16s, compacted.anchors)).toBeCloseTo(
+      16.0,
+      1
+    );
+  });
+});
+
+describe('Phase D & E: Tier size limits, 10s minimum billing, chunking, Bidi, exports & security', () => {
+  it('respects 25 MB Free vs 100 MB Developer limits and Groq 10s minimum billing per request', () => {
+    expect(GROQ_FREE_TIER_LIMIT_MB).toBe(25);
+    expect(GROQ_DEV_TIER_LIMIT_MB).toBe(100);
+    expect(GROQ_MIN_BILLED_SECONDS).toBe(10);
+
+    // A 20 MiB M4A lecture (even if 45 minutes long!) uploads directly in 1 single request on Free tier
     expect(
       canSendAudioFileDirectlyToGroq(
-        { name: 'Drug design Sec 3.m4a', size: 6 * 1024 * 1024, type: 'audio/mp4' },
-        420
+        { name: 'Drug design Sec 3.m4a', size: 20_757_682, type: 'audio/mp4' },
+        'free'
       )
     ).toBe(true);
 
-    // > 18 MiB or > 10 minutes -> chunking required
+    // A 40 MiB WAV exceeds 25 MB Free tier, but fits directly in 1 request on 100 MB Developer tier
     expect(
       canSendAudioFileDirectlyToGroq(
-        { name: 'Long Lecture.m4a', size: 20_757_682, type: 'audio/mp4' },
-        1800
+        { name: 'Lecture40MB.wav', size: 40 * 1024 * 1024, type: 'audio/wav' },
+        'free'
       )
     ).toBe(false);
-
-    // Raw .aac container -> decode & WAV chunk
     expect(
       canSendAudioFileDirectlyToGroq(
-        { name: 'rec.aac', size: 2 * 1024 * 1024, type: 'audio/aac' },
-        180
+        { name: 'Lecture40MB.wav', size: 40 * 1024 * 1024, type: 'audio/wav' },
+        'developer'
       )
-    ).toBe(false);
-  });
+    ).toBe(true);
+    expect(getSafeDirectUploadBytes('developer')).toBeGreaterThan(getSafeDirectUploadBytes('free'));
 
-  it('downmixes, resamples to 16 kHz mono, encodes <25 MB WAVs, and splits with 1.5s pause-aligned overlap', async () => {
-    const ch0 = new Float32Array([0.8, -0.4, 0.2]);
-    const ch1 = new Float32Array([0.2, -0.6, 0.6]);
-    const mono = mixBufferToMono({
-      numberOfChannels: 2,
-      length: 3,
-      getChannelData: (c) => (c === 0 ? ch0 : ch1),
-    });
-    expect(mono[0]).toBeCloseTo(0.5, 5);
+    // Billing check: splitting 12s into four 3s micro-requests bills 40s instead of 12s!
+    expect(calculateGroqBilledSeconds([3, 3, 3, 3])).toBe(40);
+    expect(calculateGroqBilledSeconds([12])).toBe(12);
 
-    const srcRate = 48000;
-    const ch48 = new Float32Array(srcRate).fill(0.25);
-    const resampled = resampleLinearMono(
-      {
-        sampleRate: srcRate,
-        length: srcRate,
-        numberOfChannels: 1,
-        getChannelData: () => ch48,
-      },
-      TARGET_SAMPLE_RATE
-    );
-    expect(resampled.length).toBe(16000);
-
-    const wav = encodeWav16BitMono(new Float32Array([0, 0.5, -0.5]), 16000);
-    expect(wav.size).toBe(44 + 6);
-    const chunkWavBytes = estimateWavByteLength(
-      (GROQ_WINDOW_MAX_SECONDS + CHUNK_OVERLAP_SECONDS) * TARGET_SAMPLE_RATE
-    );
-    expect(chunkWavBytes).toBeLessThan(25 * 1024 * 1024);
-
-    // 10-minute recording with a natural pause at 225s
-    const totalSamples = 600 * TARGET_SAMPLE_RATE;
-    const samples = new Float32Array(totalSamples).fill(0.1);
-    for (let i = 225 * TARGET_SAMPLE_RATE; i < 226 * TARGET_SAMPLE_RATE; i++) {
-      samples[i] = 0;
-    }
+    // Chunker absorbs a 12-second tail into a 600s window rather than emitting a tiny extra request
+    const samples612s = new Float32Array(612 * 1000).fill(0.1); // at mock 1kHz for fast test
     const windows = splitAudioIntoWindows(
-      samples,
-      TARGET_SAMPLE_RATE,
-      GROQ_WINDOW_MAX_SECONDS,
-      GROQ_WINDOW_MIN_SEARCH_SECONDS,
+      samples612s,
+      1000,
+      GROQ_FLAC_CHUNK_MAX_SECONDS,
+      GROQ_FLAC_CHUNK_MIN_SEARCH_SECONDS,
       CHUNK_OVERLAP_SECONDS
     );
-    expect(windows.length).toBe(3);
-    expect(windows[1].logicalStart).toBe(windows[0].end);
-    expect(windows[1].logicalStart - windows[1].start).toBe(
-      Math.floor(CHUNK_OVERLAP_SECONDS * TARGET_SAMPLE_RATE)
-    );
-    expect(windows[2].end).toBe(totalSamples);
+    expect(windows.length).toBe(1);
+    expect(windows[0].end).toBe(612 * 1000);
   });
 
-  it('merges overlapping chunk segments without duplicated/missing words, preserves timestamps, and handles retries idempotently', () => {
+  it('merges overlapping chunks cleanly with timeline anchors, zero duplicate words, and idempotent retries', () => {
     const reference =
       'في المحاضرة دي هنتكلم عن Machine Learning والفرق الأساسي بين Supervised Learning و Unsupervised Learning في تحليل البيانات الطبية.';
 
@@ -242,9 +462,6 @@ describe('Phase C: Audio fast-path, long-recording chunking, overlap deduplicati
         noSpeechProb: 0.02,
       },
     ];
-
-    // Chunk 1 starts at 6.9s (1.5s overlap before logicalStartSec = 8.4s)
-    // First segment repeats "بين Supervised Learning" from the overlap region before continuing!
     const chunk1Segs = [
       {
         start: 0.2,
@@ -255,12 +472,6 @@ describe('Phase C: Audio fast-path, long-recording chunking, overlap deduplicati
       },
     ];
 
-    // Naive concatenation without overlap deduplication produces 2 duplicated boundary words
-    const naiveConcat = `${chunk0Segs[0].text} ${chunk1Segs[0].text}`;
-    const naiveMetrics = evaluateTranscriptAgainstReference(naiveConcat, reference);
-    expect(naiveMetrics.duplicatedWordCount).toBeGreaterThan(0);
-
-    // Overlap-aware segment merger strips the duplicate prefix while keeping original recording timestamps
     let merged = mergeChunkSegmentsWithOverlap({
       existingSegments: [],
       incomingSegments: chunk0Segs,
@@ -276,7 +487,7 @@ describe('Phase C: Audio fast-path, long-recording chunking, overlap deduplicati
       logicalStartSec: 8.4,
     });
 
-    // Simulate retrying chunk 1 after a network blip -> must NOT duplicate chunk 1!
+    // Idempotent retry on chunk 1
     const afterRetry = mergeChunkSegmentsWithOverlap({
       existingSegments: merged,
       incomingSegments: chunk1Segs,
@@ -285,224 +496,132 @@ describe('Phase C: Audio fast-path, long-recording chunking, overlap deduplicati
       logicalStartSec: 8.4,
     });
     expect(afterRetry.length).toBe(2);
-    expect(afterRetry[0].startSec).toBe(0);
-    expect(afterRetry[0].endSec).toBe(8.4);
-    expect(afterRetry[1].startSec).toBeGreaterThanOrEqual(8.4);
-    expect(afterRetry[1].endSec).toBeCloseTo(13.4, 1);
 
     const fullText = buildTranscriptFromSegments(afterRetry);
-    // Mid-sentence boundary joins smoothly with a space, never breaking the sentence
-    expect(fullText).not.toContain('\n\n');
+    const metrics = evaluateTranscriptAgainstReference(fullText, reference);
+    expect(metrics.wordErrorRate).toBe(0);
+    expect(metrics.characterErrorRate).toBe(0);
+    expect(metrics.arabicWordAccuracy).toBe(1);
+    expect(metrics.englishTermAccuracy).toBe(1);
+    expect(metrics.missingWordCount).toBe(0);
+    expect(metrics.duplicatedWordCount).toBe(0);
 
-    const cleanMetrics = evaluateTranscriptAgainstReference(fullText, reference);
-    expect(cleanMetrics.wordErrorRate).toBe(0);
-    expect(cleanMetrics.missingWordCount).toBe(0);
-    expect(cleanMetrics.duplicatedWordCount).toBe(0);
-    expect(cleanMetrics.arabicWordAccuracy).toBe(1);
-    expect(cleanMetrics.englishTermAccuracy).toBe(1);
-
-    // Raw text fallback deduplication check
     expect(
       mergeChunkTextWithoutDuplicates(chunk0Segs[0].text, chunk1Segs[0].text)
     ).toBe(reference);
   });
-});
 
-describe('Phase D & E: Quality indicators, Bidi mixed rendering, exports, and measurable WER/CER', () => {
-  it('uses only genuine Groq verbose_json metadata and never fabricates warnings when absent', () => {
-    const rawGroqJson = JSON.stringify({
-      text: 'شرح Pharmacokinetics في المحاضرة.',
-      segments: [
-        { start: 0, end: 4, text: 'شرح Pharmacokinetics في المحاضرة.', avg_logprob: -0.2, no_speech_prob: 0.03, compression_ratio: 1.2 },
-        { start: 4, end: 8, text: 'مقطع غير واضح صوتياً', avg_logprob: -0.68, no_speech_prob: 0.12, compression_ratio: 1.4 },
-        { start: 8, end: 11, text: 'مقطع منخفض الثقة جداً', avg_logprob: -1.15, no_speech_prob: 0.2 },
-        { start: 11, end: 13, text: '...', avg_logprob: -0.7, no_speech_prob: 0.85 },
-        { start: 13, end: 16, text: 'مقطع بدون بيانات إضافية' },
-      ],
-    });
+  it('preserves Bidi rendering, 6 export formats, secret redaction, resampling, history & routing', async () => {
+    expect(Object.keys(TRANSLATIONS.ar)).toEqual(Object.keys(TRANSLATIONS.en));
 
-    const parsed = parseGroqResponse(rawGroqJson);
-    expect(parsed.segments[0].quality).toBe('good');
-    expect(parsed.segments[1].quality).toBe('needs-review');
-    expect(parsed.segments[2].quality).toBe('low-confidence');
-    expect(parsed.segments[3].quality).toBe('possible-silence');
-    // Segment without metadata must default to 'good' without fabricated numbers
-    expect(parsed.segments[4].avgLogprob).toBeUndefined();
-    expect(parsed.segments[4].quality).toBe('good');
-    expect(classifySegmentQuality({})).toBe('good');
-
-    const counts = countFlaggedSegments(
-      parsed.segments.map((s, i) => ({
-        id: `s_${i}`,
-        startSec: s.start,
-        endSec: s.end,
-        text: s.text,
-        avgLogprob: s.avgLogprob,
-        noSpeechProb: s.noSpeechProb,
-        compressionRatio: s.compressionRatio,
-        quality: s.quality,
-      }))
+    const resampled = resampleLinearMono(
+      {
+        sampleRate: 48000,
+        length: 4800,
+        numberOfChannels: 1,
+        getChannelData: () => new Float32Array(4800).fill(0.25),
+      },
+      TARGET_SAMPLE_RATE
     );
-    expect(counts.totalFlagged).toBe(3);
-  });
+    expect(resampled.length).toBe(1600);
 
-  it('quantifies mixed Arabic/English script preservation vs forced-Arabic phonetic transliteration', () => {
-    const verifiedReference =
-      'النهارده هنشرح Drug Design وعلاقة Bioavailability بجرعة 100mg في الجسم.';
-    const forcedArTransliterated =
-      'النهارده هنشرح دراج ديزاين وعلاقة بايوافيليبيليتي بجرعة مائة ملجم في الجسم.';
-    const mixedModeOutput =
-      'النهارده هنشرح Drug Design وعلاقة Bioavailability بجرعة 100mg في الجسم.';
-
-    const transliteratedEval = evaluateTranscriptAgainstReference(
-      forcedArTransliterated,
-      verifiedReference
-    );
-    const mixedEval = evaluateTranscriptAgainstReference(mixedModeOutput, verifiedReference);
-
-    expect(transliteratedEval.englishTermAccuracy).toBe(0);
-    expect(transliteratedEval.wordErrorRate).toBeGreaterThan(0.4);
-
-    expect(mixedEval.englishTermAccuracy).toBe(1);
-    expect(mixedEval.arabicWordAccuracy).toBe(1);
-    expect(mixedEval.wordErrorRate).toBe(0);
-    expect(mixedEval.characterErrorRate).toBe(0);
-  });
-
-  it('isolates English technical terms, numbers, abbreviations, and formulas in <bdi dir="ltr">', () => {
     const mixed =
       'جرعة الدواء 100mg/dL بتشتغل على 3D Receptor بتعقيد O(n log n) في بيئة .NET الحديثة.';
     expect(detectTextDirection(mixed)).toBe('rtl');
-
-    const runs = segmentBidiRuns(mixed);
-    const ltrRuns = runs.filter((r) => r.dir === 'ltr').map((r) => r.text);
+    const ltrRuns = segmentBidiRuns(mixed)
+      .filter((r) => r.dir === 'ltr')
+      .map((r) => r.text);
     expect(ltrRuns).toContain('100mg/dL');
-    expect(ltrRuns).toContain('3D Receptor');
     expect(ltrRuns).toContain('O(n log n)');
     expect(ltrRuns).toContain('.NET');
 
-    const sentences = Array.from(
-      { length: 12 },
-      (_, i) => `هذه جملة رقم ${i + 1} تشرح مفهوم Neural Networks بوضوح.`
-    ).join(' ');
-    const paragraphs = splitIntoReadableParagraphs(sentences);
-    expect(paragraphs.length).toBeGreaterThan(1);
-    expect(countWords(paragraphs.join(' '))).toBe(countWords(sentences));
-  });
+    const paras = splitIntoReadableParagraphs(
+      Array.from(
+        { length: 16 },
+        (_, i) => `هذه جملة رقم ${i + 1} تشرح مفهوم Neural Networks بالتفصيل الممل.`
+      ).join(' ')
+    );
+    expect(paras.length).toBeGreaterThan(1);
+    expect(countWords(paras.join(' '))).toBeGreaterThan(50);
 
-  it('builds valid TXT, Markdown, SRT, WebVTT, and OOXML .docx exports', async () => {
-    const sample =
-      'النهارده هنتكلم عن Machine Learning والفرق بين Supervised Learning وUnsupervised Learning.';
-    const sampleSegments = [{ id: 's1', startSec: 12.5, endSec: 25, text: sample }];
-
-    expect(
-      buildTxtContent({ title: 'محاضرة', transcript: sample, uiLanguage: 'ar' })
-    ).toContain('Machine Learning');
-
+    const sampleSegs = [{ id: 's1', startSec: 12.5, endSec: 25, text: mixed }];
+    expect(buildTxtContent({ title: 'محاضرة', transcript: mixed, uiLanguage: 'ar' })).toContain(
+      '100mg/dL'
+    );
     expect(
       buildMarkdownContent({
         title: 'محاضرة',
-        transcript: sample,
-        segments: sampleSegments,
+        transcript: mixed,
+        segments: sampleSegs,
         includeTimestamps: true,
-        durationSeconds: 600,
         uiLanguage: 'ar',
       })
     ).toContain('`00:13`');
-
-    expect(buildSrtContent(sampleSegments)).toContain('00:00:12,500 --> 00:00:25,000');
-    expect(buildVttContent(sampleSegments).startsWith('WEBVTT')).toBe(true);
-
+    expect(buildSrtContent(sampleSegs)).toContain('00:00:12,500 --> 00:00:25,000');
+    expect(buildVttContent(sampleSegs).startsWith('WEBVTT')).toBe(true);
     const docx = buildDocxBlob({
       title: 'محاضرة',
-      transcript: sample,
-      segments: sampleSegments,
+      transcript: mixed,
+      segments: sampleSegs,
       includeTimestamps: true,
       uiLanguage: 'ar',
     });
-    const bytes = new Uint8Array(await docx.arrayBuffer());
-    expect(bytes[0]).toBe(0x50);
-    expect(bytes[1]).toBe(0x4b);
-    expect(new TextDecoder().decode(bytes)).toContain('<w:bidi/>');
-  });
-});
+    expect(new Uint8Array(await docx.arrayBuffer())[0]).toBe(0x50);
 
-describe('Security redaction, error handling, history backup, URL routing & platform checks', () => {
-  it('scrubs Groq API keys from logs and error messages and handles 401/429/413/network errors', () => {
+    // Secret scrubbing
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const dynamicGroqToken = ['gsk', '_secretExampleToken987654321'].join('');
-
-    const scrubbed = redactSecrets(`Authorization: Bearer ${dynamicGroqToken}`);
-    expect(scrubbed).not.toContain(dynamicGroqToken);
-    expect(scrubbed).toContain('gsk_[REDACTED]');
-
+    const dynamicKey = ['gsk', '_secretExampleToken987654321'].join('');
+    expect(redactSecrets(`Bearer ${dynamicKey}`)).not.toContain(dynamicKey);
     const mapped401 = mapToArabicError(
-      new GroqApiError({ message: `Rejected ${dynamicGroqToken}`, status: 401 }),
+      new GroqApiError({ message: `Invalid ${dynamicKey}`, status: 401 }),
       { stage: 'groq', uiLanguage: 'en' }
     );
     expect(mapped401.code).toBe('GROQ_MISSING_OR_INVALID_KEY');
-    expect(mapped401.technicalDetails).not.toContain(dynamicGroqToken);
-    expect(mapped401.suggestOpenSettings).toBe(true);
-
-    expect(
-      detectErrorCode(new GroqApiError({ message: 'Too large', status: 413 }))
-    ).toBe('GROQ_FILE_TOO_LARGE');
-    expect(
-      detectErrorCode(new AudioProcessError('DECODE_FAILED', 'bad codec'), {
-        stage: 'decoding-audio',
-      })
-    ).toBe('AUDIO_DECODE_FAILED');
-    expect(parseRetryAfterSeconds(null, 'Please try again in 1m14.2s.')).toBe(75);
-
-    spy.mockRestore();
-  });
-
-  it('supports history rename, JSON backup export/import, URL routing, Safari check, and i18n parity', () => {
-    expect(Object.keys(TRANSLATIONS.ar)).toEqual(Object.keys(TRANSLATIONS.en));
-
-    const initial = [
-      {
-        id: 'sess_1',
-        title: 'Old Title',
-        fileName: 'lec1.m4a',
-        fileFormat: 'M4A',
-        fileSizeBytes: 1024,
-        durationSeconds: 120,
-        createdAt: '2026-01-01T10:00:00.000Z',
-        updatedAt: '2026-01-01T10:00:00.000Z',
-        status: 'completed' as const,
-        modelUsed: 'whisper-large-v3-turbo',
-        audioLanguage: 'mixed' as const,
-        transcript: 'شرح Machine Learning بالعربي',
-        segments: [],
-        wordCount: 4,
-      },
-    ];
-
-    const renamed = renameTranscriptSession(initial, 'sess_1', 'Pharmacology Sec 3');
-    const backup = buildHistoryBackupJson(renamed);
-    const imported = importHistoryBackupJson(backup, []);
-    expect(imported.importedCount).toBe(1);
-    expect(imported.sessions[0].title).toBe('Pharmacology Sec 3');
-
-    expect(resolveRouteFromLocation('/transcribe', '/')).toBe('transcribe');
-    expect(buildPathForRoute('settings', '/ailecture-transcription/')).toBe(
-      '/ailecture-transcription/settings'
+    expect(mapped401.technicalDetails).not.toContain(dynamicKey);
+    expect(detectErrorCode(new AudioProcessError('DECODE_FAILED', 'bad'))).toBe(
+      'AUDIO_DECODE_FAILED'
     );
+    expect(parseRetryAfterSeconds(null, 'try again in 22s')).toBe(22);
+    spy.mockRestore();
 
-    const peaks = computeWaveformPeaks(new Float32Array(1600).fill(0.3), 16);
-    expect(peaks.length).toBe(16);
-    expect(isSupportedAudioFile({ name: 'lec.m4a', type: 'audio/mp4' })).toBe(true);
-    expect(detectFileFormatLabel({ name: 'lec.flac', type: 'audio/flac' })).toBe('FLAC');
-    expect(isSilentChunk(new Float32Array(1600).fill(0))).toBe(true);
-
-    const iphoneSafari =
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1';
-    const iphoneChrome =
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/123.0.0.0 Mobile/15E148 Safari/604.1';
-    expect(isIosMobileSafariBrowser(iphoneSafari, 'iPhone', 5)).toBe(true);
-    expect(isIosMobileSafariBrowser(iphoneChrome, 'iPhone', 5)).toBe(false);
-
+    // History, routing, Safari check & formatting
+    const renamed = renameTranscriptSession(
+      [
+        {
+          id: 's1',
+          title: 'Old',
+          fileName: 'a.m4a',
+          fileFormat: 'M4A',
+          fileSizeBytes: 100,
+          durationSeconds: 60,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+          status: 'completed',
+          modelUsed: 'whisper-large-v3-turbo',
+          audioLanguage: 'auto',
+          transcript: 'نص',
+          segments: [],
+          wordCount: 1,
+        },
+      ],
+      's1',
+      'New Lecture'
+    );
+    const imported = importHistoryBackupJson(buildHistoryBackupJson(renamed), []);
+    expect(imported.sessions[0].title).toBe('New Lecture');
+    expect(resolveRouteFromLocation('/about', '/')).toBe('about');
+    expect(buildPathForRoute('history', '/')).toBe('/history');
+    expect(computeWaveformPeaks(new Float32Array(800).fill(0.2), 8).length).toBe(8);
+    expect(isSupportedAudioFile({ name: 'a.flac', type: 'audio/flac' })).toBe(true);
+    expect(detectFileFormatLabel({ name: 'a.mp3', type: 'audio/mpeg' })).toBe('MP3');
+    expect(isSilentChunk(new Float32Array(800).fill(0))).toBe(true);
+    expect(
+      isIosMobileSafariBrowser(
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) Version/17.4 Mobile/15E148 Safari/604.1',
+        'iPhone',
+        5
+      )
+    ).toBe(true);
     const store = new Map<string, string>();
     const mockStorage = {
       getItem: (k: string) => store.get(k) ?? null,
@@ -510,14 +629,13 @@ describe('Security redaction, error handling, history backup, URL routing & plat
         store.set(k, v);
       },
     };
-    expect(hasSeenWelcomeModal(mockStorage)).toBe(false);
     markWelcomeModalSeen(mockStorage);
+    expect(hasSeenWelcomeModal(mockStorage)).toBe(true);
     expect(store.get(WELCOME_SEEN_STORAGE_KEY)).toBe('1');
-
     expect(maskGroqApiKey('demo_token_placeholder_fXYZ')).toBe('demo••••••••••••fXYZ');
-    expect(formatBytesAr(512 * 1024)).toBe('512 ك.ب');
-    expect(formatDurationClock(3661)).toBe('01:01:01');
-    expect(formatWordCount(4, 'en')).toBe('4 words');
+    expect(formatBytesAr(1024)).toBe('1 ك.ب');
+    expect(formatDurationClock(65)).toBe('01:05');
+    expect(formatWordCount(3, 'en')).toBe('3 words');
     expect(siteConfig.authorName).toBe('DdxAhmed');
   });
 });

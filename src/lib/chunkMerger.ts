@@ -1,19 +1,20 @@
-import type { LectureLanguage, TranscriptSegment } from '../types';
+import { mapCompactedTimeToOriginal } from './audioPreprocessor';
+import type { TimelineAnchor, TranscriptSegment } from '../types';
 
 /**
- * Groq / OpenAI Whisper documents a strict 224-token limit on the `prompt` parameter.
- * No custom terminology glossary or user vocabulary list is used.
- * Instead, `prompt` is used strictly for:
- * 1. A short neutral bilingual orthographic style cue in `mixed` mode so Whisper writes Arabic
- *    speech in Arabic script and English words in Latin script without transliterating or translating.
- * 2. Rolling tail context (~last 24 words) from the immediately preceding chunk to maintain
- *    sentence continuity across chunk boundaries.
+ * Groq Whisper Prompt & Chunk Merging Engine (Large V3 Hallucination-Hardened).
+ *
+ * Key Large V3 Findings Applied Here:
+ * 1. NEVER send a synthetic instruction/style prompt on chunk 0! Synthetic prompts contaminate
+ *    `whisper-large-v3`'s 32-layer decoder during leading silence or quiet speech, causing
+ *    prompt-echo and hallucinated continuations.
+ * 2. On subsequent chunks (idx > 0), ONLY carry over the rolling tail (~last 20 words) of chunk
+ *    `idx - 1` when the ending segment of chunk `idx - 1` is acoustically reliable (`quality === 'good'`,
+ *    low `no_speech_prob`, normal `compression_ratio`, no repetition loop). If uncertain, omit `prompt`
+ *    so a noisy segment can NEVER cascade hallucinations into the rest of the lecture!
  */
 export const WHISPER_PROMPT_MAX_TOKENS = 224;
-const SAFE_PROMPT_CHAR_BUDGET = 420;
-
-export const MIXED_STYLE_CUE =
-  'محاضرة باللغة العربية مع مصطلحات English technical terms.';
+const SAFE_PROMPT_CHAR_BUDGET = 360;
 
 export function estimateWhisperTokens(text: string): number {
   const trimmed = text.trim();
@@ -33,46 +34,64 @@ export function estimateWhisperTokens(text: string): number {
 }
 
 /**
- * Build a concise Whisper `prompt` (<= 224 tokens) for script disambiguation & rolling continuity.
+ * Determine whether the trailing segment of the preceding chunk is reliable enough
+ * to pass as context into the next chunk's `prompt` without propagating hallucinations.
+ */
+export function isSegmentSafeForContinuityPrompt(
+  lastSegment: TranscriptSegment | undefined
+): boolean {
+  if (!lastSegment || !lastSegment.text.trim()) return false;
+  if (lastSegment.quality && lastSegment.quality !== 'good') return false;
+  if (typeof lastSegment.noSpeechProb === 'number' && lastSegment.noSpeechProb >= 0.45) {
+    return false;
+  }
+  if (typeof lastSegment.avgLogprob === 'number' && lastSegment.avgLogprob <= -0.65) {
+    return false;
+  }
+  if (
+    typeof lastSegment.compressionRatio === 'number' &&
+    lastSegment.compressionRatio >= 2.15
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Build a clean, rolling continuity `prompt` (<= 224 tokens) strictly from verified preceding speech.
+ * Returns `""` on chunk 0 or whenever the previous tail is uncertain.
  */
 export function buildGroqContinuityPrompt(
-  language: LectureLanguage,
-  previousChunkTranscript: string = ''
+  previousChunkTail: string,
+  isReliable: boolean = true
 ): string {
-  const stylePrefix = language === 'mixed' ? MIXED_STYLE_CUE : '';
+  if (!isReliable || !previousChunkTail.trim()) return '';
 
-  const prevWords = previousChunkTranscript
+  const prevWords = previousChunkTail
     .replace(/\s+/g, ' ')
     .trim()
     .split(' ')
     .filter(Boolean);
-  const tailWords = prevWords.slice(-24);
+  const tailWords = prevWords.slice(-20);
 
   let tailPart = '';
   for (let i = tailWords.length - 1; i >= 0; i--) {
     const candidate = tailPart ? `${tailWords[i]} ${tailPart}` : tailWords[i];
-    const combined = stylePrefix ? `${stylePrefix} ${candidate}` : candidate;
     if (
-      combined.length > SAFE_PROMPT_CHAR_BUDGET ||
-      estimateWhisperTokens(combined) > WHISPER_PROMPT_MAX_TOKENS - 20
+      candidate.length > SAFE_PROMPT_CHAR_BUDGET ||
+      estimateWhisperTokens(candidate) > WHISPER_PROMPT_MAX_TOKENS - 24
     ) {
       break;
     }
     tailPart = candidate;
   }
 
-  if (stylePrefix && tailPart) {
-    return `${stylePrefix} ${tailPart}`;
-  }
-  return stylePrefix || tailPart;
+  return tailPart;
 }
 
-/**
- * Normalize a word solely for overlap comparison (preserves original casing/diacritics in output).
- */
 export function normalizeWordForOverlap(word: string): string {
   return word
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // strip Arabic tashkeel & tatweel
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
     .replace(/[أإآ]/g, 'ا')
     .replace(/ى/g, 'ي')
     .replace(/[.,!؟?،؛:"'()[\]{}«»—–-]+/g, '')
@@ -80,10 +99,6 @@ export function normalizeWordForOverlap(word: string): string {
     .trim();
 }
 
-/**
- * Find how many leading words of `nextWords` duplicate the trailing words of `prevWords`
- * (searches n-gram suffix/prefix matches from `maxWindow` down to `minMatchWords`).
- */
 export function findBoundaryWordOverlapCount(
   prevWords: string[],
   nextWords: string[],
@@ -108,10 +123,6 @@ export function findBoundaryWordOverlapCount(
   return 0;
 }
 
-/**
- * Deduplicate overlapping boundary words between consecutive raw chunk texts while maintaining
- * natural sentence continuity (avoids splitting a sentence across two paragraphs mid-thought).
- */
 export function mergeChunkTextWithoutDuplicates(
   accumulatedText: string,
   newChunkText: string
@@ -124,7 +135,6 @@ export function mergeChunkTextWithoutDuplicates(
   const prevWords = prevTrimmed.split(/\s+/);
   const nextWords = nextTrimmed.split(/\s+/);
 
-  // Check 2..18 word overlap first; also check exact 1-word overlap if the token is >= 4 chars
   let overlapCount = findBoundaryWordOverlapCount(prevWords, nextWords, 2, 18);
   if (overlapCount === 0 && prevWords.length > 0 && nextWords.length > 0) {
     const lastNorm = normalizeWordForOverlap(prevWords[prevWords.length - 1]);
@@ -155,10 +165,10 @@ export interface IncomingRawSegment {
 
 /**
  * Merge segments from chunk `chunkIndex` into `existingSegments`:
- * - Idempotent on retry: replaces any prior `seg_${chunkIndex}_*` entries so retries never duplicate segments.
- * - Preserves original recording timestamps via `chunkStartSec + seg.start`.
- * - Drops overlap segments already completed before `logicalStartSec`.
- * - Strips duplicated overlap prefix words on the boundary-straddling segment.
+ * - Idempotent on retry: replaces any prior `seg_${chunkIndex}_*` entries.
+ * - Maps timestamps through `timelineAnchors` (if long silences were compacted in Optimized mode)
+ *   so timestamps always match the user's ORIGINAL untouched recording!
+ * - Strips duplicated overlap words at chunk boundaries.
  */
 export function mergeChunkSegmentsWithOverlap(params: {
   existingSegments: TranscriptSegment[];
@@ -166,6 +176,7 @@ export function mergeChunkSegmentsWithOverlap(params: {
   chunkIndex: number;
   chunkStartSec: number;
   logicalStartSec: number;
+  timelineAnchors?: TimelineAnchor[] | null;
 }): TranscriptSegment[] {
   const {
     existingSegments,
@@ -173,9 +184,9 @@ export function mergeChunkSegmentsWithOverlap(params: {
     chunkIndex,
     chunkStartSec,
     logicalStartSec,
+    timelineAnchors,
   } = params;
 
-  // 1. Strip any segments previously recorded for >= chunkIndex (idempotent retry guarantee)
   const cleanPrior = existingSegments.filter((seg) => {
     const match = seg.id.match(/^seg_(\d+)_/);
     if (!match) return true;
@@ -186,31 +197,28 @@ export function mergeChunkSegmentsWithOverlap(params: {
     return cleanPrior;
   }
 
-  // 2. Map incoming local chunk timestamps to original recording timeline
+  const mappedLogicalStartOriginal = mapCompactedTimeToOriginal(
+    logicalStartSec,
+    timelineAnchors
+  );
+
   const mapped: TranscriptSegment[] = [];
   for (let i = 0; i < incomingSegments.length; i++) {
     const raw = incomingSegments[i];
-    const absStart = chunkStartSec + raw.start;
-    const absEnd = chunkStartSec + raw.end;
+    const compactedStart = chunkStartSec + raw.start;
+    const compactedEnd = chunkStartSec + raw.end;
 
-    // Drop segments that end inside the already-transcribed region before logicalStartSec
-    if (chunkIndex > 0 && absEnd <= logicalStartSec + 0.25) {
+    if (chunkIndex > 0 && compactedEnd <= logicalStartSec + 0.25) {
       continue;
     }
 
-    // Filter obvious Whisper prompt-echo hallucination on dead air
-    if (
-      typeof raw.noSpeechProb === 'number' &&
-      raw.noSpeechProb >= 0.6 &&
-      normalizeWordForOverlap(raw.text) === normalizeWordForOverlap(MIXED_STYLE_CUE)
-    ) {
-      continue;
-    }
+    const origStart = mapCompactedTimeToOriginal(compactedStart, timelineAnchors);
+    const origEnd = mapCompactedTimeToOriginal(compactedEnd, timelineAnchors);
 
     mapped.push({
       id: `seg_${chunkIndex}_${i}`,
-      startSec: Number(Math.max(0, absStart).toFixed(2)),
-      endSec: Number(Math.max(absStart + 0.2, absEnd).toFixed(2)),
+      startSec: Number(Math.max(0, origStart).toFixed(2)),
+      endSec: Number(Math.max(origStart + 0.2, origEnd).toFixed(2)),
       text: raw.text.trim(),
       avgLogprob: raw.avgLogprob,
       noSpeechProb: raw.noSpeechProb,
@@ -223,7 +231,6 @@ export function mergeChunkSegmentsWithOverlap(params: {
     return cleanPrior;
   }
 
-  // 3. Deduplicate boundary words on the first segment of chunkIndex > 0
   if (chunkIndex > 0 && cleanPrior.length > 0) {
     const prevTailText = cleanPrior
       .slice(-2)
@@ -236,7 +243,7 @@ export function mergeChunkSegmentsWithOverlap(params: {
     let overlapWords = findBoundaryWordOverlapCount(prevWords, nextWords, 2, 18);
     if (
       overlapWords === 0 &&
-      firstNew.startSec < logicalStartSec + 0.8 &&
+      firstNew.startSec < mappedLogicalStartOriginal + 0.8 &&
       prevWords.length > 0 &&
       nextWords.length > 0
     ) {
@@ -250,20 +257,21 @@ export function mergeChunkSegmentsWithOverlap(params: {
     const prevEndSec = cleanPrior[cleanPrior.length - 1].endSec;
 
     if (overlapWords >= nextWords.length) {
-      // Entire first segment was an overlap duplicate of the end of the previous chunk
       mapped.shift();
     } else if (overlapWords > 0) {
       const trimmedText = nextWords.slice(overlapWords).join(' ').trim();
-      const clampedStart = Math.max(logicalStartSec, prevEndSec, firstNew.startSec);
+      const clampedStart = Math.max(mappedLogicalStartOriginal, prevEndSec, firstNew.startSec);
       mapped[0] = {
         ...firstNew,
         text: trimmedText,
         startSec: Number(Math.min(clampedStart, firstNew.endSec).toFixed(2)),
       };
-    } else if (firstNew.startSec < logicalStartSec) {
+    } else if (firstNew.startSec < mappedLogicalStartOriginal) {
       mapped[0] = {
         ...firstNew,
-        startSec: Number(Math.min(Math.max(logicalStartSec, prevEndSec), firstNew.endSec).toFixed(2)),
+        startSec: Number(
+          Math.min(Math.max(mappedLogicalStartOriginal, prevEndSec), firstNew.endSec).toFixed(2)
+        ),
       };
     }
   }
@@ -271,10 +279,6 @@ export function mergeChunkSegmentsWithOverlap(params: {
   return [...cleanPrior, ...mapped];
 }
 
-/**
- * Reconstruct readable full transcript from timestamped segments without breaking sentences
- * across consecutive segments or chunk boundaries.
- */
 export function buildTranscriptFromSegments(segments: TranscriptSegment[]): string {
   if (segments.length === 0) return '';
 

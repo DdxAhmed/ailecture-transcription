@@ -50,16 +50,22 @@ export function StatusPanel({
   onResume,
   onStartOver,
 }: StatusPanelProps) {
-  const isBusy = status === 'decoding-audio' || status === 'transcribing';
+  const isBusy =
+    status === 'inspecting-audio' ||
+    status === 'preprocessing-audio' ||
+    status === 'transcribing' ||
+    status === 'processing-transcript';
 
   const statusMeta: Record<
     TranscriberStatus,
     { label: string; tone: 'neutral' | 'active' | 'success' | 'warning' | 'danger' }
   > = {
     idle: { label: t.processing.statusIdle, tone: 'neutral' },
+    'inspecting-audio': { label: t.processing.statusInspecting, tone: 'active' },
     'file-selected': { label: t.processing.statusFileSelected, tone: 'neutral' },
-    'decoding-audio': { label: t.processing.statusDecoding, tone: 'active' },
+    'preprocessing-audio': { label: t.processing.statusPreprocessing, tone: 'active' },
     transcribing: { label: t.processing.statusTranscribing, tone: 'active' },
+    'processing-transcript': { label: t.processing.statusProcessingTranscript, tone: 'active' },
     done: { label: t.processing.statusDone, tone: 'success' },
     cancelled: { label: t.processing.statusCancelled, tone: 'warning' },
     error: { label: t.processing.statusError, tone: 'danger' },
@@ -104,6 +110,14 @@ export function StatusPanel({
           <span className="runtime-chip">
             {t.processing.modelChip}: <bdi dir="ltr">{groqModel}</bdi>
           </span>
+          {transcriptionProgress.apiRequestsUsed > 0 && (
+            <span className="runtime-chip">
+              {t.processing.apiRequestsLabel}:{' '}
+              <bdi dir="ltr">{transcriptionProgress.apiRequestsUsed}</bdi> ·{' '}
+              {t.processing.billedDurationLabel}:{' '}
+              <bdi dir="ltr">{formatDurationClock(transcriptionProgress.billedSecondsUsed)}</bdi>
+            </span>
+          )}
         </div>
       </div>
 
@@ -140,17 +154,32 @@ export function StatusPanel({
             ))}
           </div>
 
-          <button type="button" className="btn btn-ghost-danger btn-sm" onClick={onCancel}>
-            {t.processing.cancelBtn}
-          </button>
+          {status !== 'inspecting-audio' && (
+            <button type="button" className="btn btn-ghost-danger btn-sm" onClick={onCancel}>
+              {t.processing.cancelBtn}
+            </button>
+          )}
         </div>
       )}
 
       <div className="status-body">
-        {status === 'decoding-audio' && (
+        {status === 'inspecting-audio' && (
           <div className="status-stack">
-            <ProgressBar indeterminate label={t.processing.decodingTitle} />
-            <p className="status-subnote">{t.processing.decodingNote}</p>
+            <ProgressBar indeterminate label={t.processing.inspectingTitle} />
+            <p className="status-subnote">{t.processing.inspectingNote}</p>
+          </div>
+        )}
+
+        {status === 'preprocessing-audio' && (
+          <div className="status-stack">
+            <ProgressBar indeterminate label={t.processing.preprocessingTitle} />
+            <p className="status-subnote">{t.processing.preprocessingNote}</p>
+          </div>
+        )}
+
+        {status === 'processing-transcript' && (
+          <div className="status-stack">
+            <ProgressBar indeterminate label={t.processing.processingTranscriptTitle} />
           </div>
         )}
 
@@ -243,7 +272,9 @@ export function StatusPanel({
         </div>
       )}
 
-      {isBusy && <div className="keep-open-warning">{t.processing.keepOpenWarning}</div>}
+      {isBusy && status !== 'inspecting-audio' && (
+        <div className="keep-open-warning">{t.processing.keepOpenWarning}</div>
+      )}
 
       {completedSteps.length > 0 && (
         <ul className="steps-timeline" aria-label={t.processing.completedStepsTitle}>

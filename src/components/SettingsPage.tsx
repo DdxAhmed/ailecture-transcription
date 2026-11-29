@@ -4,6 +4,8 @@ import { interpolate, type Translations } from '../i18n/translations';
 import { testGroqApiConnection } from '../lib/groq';
 import { maskGroqApiKey } from '../lib/keyStorage';
 import type {
+  AudioSourceMode,
+  GroqAccountTier,
   GroqModelId,
   KeyStorageScope,
   LectureLanguage,
@@ -27,6 +29,7 @@ interface SettingsPageProps {
   onClearAllHistory: () => void;
   onSyncGroqModel: (model: GroqModelId) => void;
   onSyncAudioLanguage: (lang: LectureLanguage) => void;
+  onSyncAudioMode: (mode: AudioSourceMode) => void;
   onShowToast: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
 }
 
@@ -43,6 +46,7 @@ export function SettingsPage({
   onClearAllHistory,
   onSyncGroqModel,
   onSyncAudioLanguage,
+  onSyncAudioMode,
   onShowToast,
 }: SettingsPageProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>('keys');
@@ -158,24 +162,42 @@ export function SettingsPage({
         ))}
       </div>
 
-      {/* TAB 1: GROQ API KEY */}
+      {/* TAB 1: GROQ API KEY & TIER LIMITS */}
       {activeTab === 'keys' && (
         <div className="page-stack">
           <section className="surface-card settings-section">
-            <div className="field">
-              <label htmlFor="key-storage-scope">{t.settings.storageScopeLabel}</label>
-              <select
-                id="key-storage-scope"
-                className="select-control"
-                value={preferences.keyStorageScope}
-                onChange={(e) =>
-                  onUpdatePreferences({ keyStorageScope: e.target.value as KeyStorageScope })
-                }
-              >
-                <option value="local">{t.settings.storageScopeLocal}</option>
-                <option value="session">{t.settings.storageScopeSession}</option>
-              </select>
-              <span className="field-hint">{t.settings.storageScopeHint}</span>
+            <div className="controls-grid">
+              <div className="field">
+                <label htmlFor="key-storage-scope">{t.settings.storageScopeLabel}</label>
+                <select
+                  id="key-storage-scope"
+                  className="select-control"
+                  value={preferences.keyStorageScope}
+                  onChange={(e) =>
+                    onUpdatePreferences({ keyStorageScope: e.target.value as KeyStorageScope })
+                  }
+                >
+                  <option value="local">{t.settings.storageScopeLocal}</option>
+                  <option value="session">{t.settings.storageScopeSession}</option>
+                </select>
+                <span className="field-hint">{t.settings.storageScopeHint}</span>
+              </div>
+
+              <div className="field">
+                <label htmlFor="groq-tier-select">{t.settings.groqTierLabel}</label>
+                <select
+                  id="groq-tier-select"
+                  className="select-control"
+                  value={preferences.groqTier}
+                  onChange={(e) =>
+                    onUpdatePreferences({ groqTier: e.target.value as GroqAccountTier })
+                  }
+                >
+                  <option value="free">{t.settings.groqTierFree}</option>
+                  <option value="developer">{t.settings.groqTierDeveloper}</option>
+                </select>
+                <span className="field-hint">{t.settings.groqTierHint}</span>
+              </div>
             </div>
 
             <div className="settings-privacy-note" role="note">
@@ -279,7 +301,7 @@ export function SettingsPage({
         </div>
       )}
 
-      {/* TAB 2: TRANSCRIPTION DEFAULTS */}
+      {/* TAB 2: TRANSCRIPTION & AUDIO DEFAULTS */}
       {activeTab === 'transcription' && (
         <section className="surface-card settings-section">
           <div className="settings-section-head">
@@ -327,6 +349,23 @@ export function SettingsPage({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="pref-audio-mode">{t.settings.defaultAudioModeLabel}</label>
+            <select
+              id="pref-audio-mode"
+              className="select-control"
+              value={preferences.defaultAudioMode}
+              onChange={(e) => {
+                const val = e.target.value as AudioSourceMode;
+                onUpdatePreferences({ defaultAudioMode: val });
+                onSyncAudioMode(val);
+              }}
+            >
+              <option value="original">{t.upload.audioModeOriginalTitle}</option>
+              <option value="optimized">{t.upload.audioModeOptimizedTitle}</option>
+            </select>
           </div>
 
           <label className="toggle-row">

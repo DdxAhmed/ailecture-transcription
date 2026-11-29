@@ -3364,3 +3364,60 @@ h4,
   flex-wrap: wrap;
   gap: 0.35rem;
 }
+
+
+/* Audio Inspection Diagnostics Panel */
+.inspection-box {
+  padding: 0.95rem 1.05rem;
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.inspection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.inspection-heading {
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+
+.inspection-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 0.55rem;
+}
+
+.inspection-metric {
+  padding: 0.5rem 0.65rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.inspection-metric span {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.inspection-metric strong {
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+
+.inspection-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}

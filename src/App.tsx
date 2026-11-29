@@ -18,7 +18,7 @@ import { usePreferences } from './hooks/usePreferences';
 import { useTranscriber } from './hooks/useTranscriber';
 import { TRANSLATIONS } from './i18n/translations';
 import { triggerBlobDownload } from './lib/export';
-import { formatHumanDuration, formatWordCount } from './lib/format';
+import { formatBytes, formatHumanDuration, formatWordCount } from './lib/format';
 import { buildPathForRoute, resolveRouteFromLocation } from './lib/router';
 import { hasSeenWelcomeModal, markWelcomeModalSeen } from './lib/welcomeStorage';
 import type { AppRoute, ThemeMode, ToastItem, TranscriptSession } from './types';
@@ -43,6 +43,7 @@ export default function App() {
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState(-1);
   const [seekRequest, setSeekRequest] = useState<{ timeSec: number; nonce: number } | null>(null);
   const [comparisonRefText, setComparisonRefText] = useState('');
+  const [compareIncludeAudioModes, setCompareIncludeAudioModes] = useState(false);
 
   const navigateTo = useCallback((nextRoute: AppRoute) => {
     setRouteState(nextRoute);
@@ -138,24 +139,30 @@ export default function App() {
     [transcriber]
   );
 
+  const isInspectingAudio = transcriber.status === 'inspecting-audio';
+
   const showUploadPanel =
     transcriber.status === 'idle' ||
+    transcriber.status === 'inspecting-audio' ||
     transcriber.status === 'file-selected' ||
     (transcriber.status === 'error' && transcriber.transcript.trim().length === 0);
 
   const showProcessingPanel =
-    transcriber.isWorking ||
+    (transcriber.isWorking && transcriber.status !== 'inspecting-audio') ||
     transcriber.status === 'cancelled';
 
   const showWorkspaceEditor =
     transcriber.transcript.trim().length > 0 ||
     transcriber.status === 'done' ||
-    transcriber.status === 'transcribing';
+    transcriber.status === 'transcribing' ||
+    transcriber.status === 'processing-transcript';
 
   const isStartDisabled =
     transcriber.isWorking || !transcriber.selectedAudio || !transcriber.hasGroqKey;
 
-  const startDisabledReason = transcriber.isWorking
+  const startDisabledReason = isInspectingAudio
+    ? t.upload.disabledReasonInspecting
+    : transcriber.isWorking
     ? t.upload.disabledReasonBusy
     : !transcriber.selectedAudio
     ? t.upload.disabledReasonNoFile
@@ -221,26 +228,41 @@ export default function App() {
                 </p>
               </div>
 
-              {!transcriber.isWorking &&
-                (transcriber.status === 'done' || transcriber.transcript.trim().length > 0) && (
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={handleStartFreshUpload}
-                  >
-                    {t.upload.newSessionBtn}
-                  </button>
-                )}
+              <div className="inline-actions">
+                {!transcriber.isWorking &&
+                  transcriber.status === 'done' &&
+                  transcriber.selectedAudio &&
+                  transcriber.audioMode === 'optimized' && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={transcriber.retryWithOriginalAudio}
+                    >
+                      {t.upload.retryOriginalBtn}
+                    </button>
+                  )}
+
+                {!transcriber.isWorking &&
+                  (transcriber.status === 'done' || transcriber.transcript.trim().length > 0) && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleStartFreshUpload}
+                    >
+                      {t.upload.newSessionBtn}
+                    </button>
+                  )}
+              </div>
             </header>
 
-            {/* Upload & Groq Settings Card */}
+            {/* Upload, Inspection & Groq Settings Card */}
             {showUploadPanel && (
               <section className="surface-card upload-setup-card">
                 <FilePicker
                   t={t}
                   uiLanguage={preferences.uiLanguage}
                   selectedAudio={transcriber.selectedAudio}
-                  disabled={transcriber.isWorking}
+                  disabled={transcriber.isWorking && !isInspectingAudio}
                   onFileSelected={(file) => void transcriber.selectFile(file)}
                   onRemoveFile={transcriber.removeSelectedFile}
                 />
@@ -248,12 +270,17 @@ export default function App() {
                 <ModelSettings
                   t={t}
                   uiLanguage={preferences.uiLanguage}
+                  selectedAudio={transcriber.selectedAudio}
+                  isInspecting={isInspectingAudio}
+                  groqTier={preferences.groqTier}
                   groqModel={transcriber.groqModel}
                   hasGroqKey={transcriber.hasGroqKey}
                   language={transcriber.language}
+                  audioMode={transcriber.audioMode}
                   disabled={transcriber.isWorking}
                   onGroqModelChange={transcriber.setGroqModel}
                   onLanguageChange={transcriber.setLanguage}
+                  onAudioModeChange={transcriber.setAudioMode}
                   onOpenSettings={() => navigateTo('settings')}
                 />
 
@@ -275,13 +302,27 @@ export default function App() {
                         className="btn btn-secondary btn-lg"
                         disabled={transcriber.isComparing}
                         onClick={() =>
-                          void transcriber.runGroqModelComparison(comparisonRefText)
+                          void transcriber.runGroqModelComparison(
+                            comparisonRefText,
+                            compareIncludeAudioModes
+                          )
                         }
                       >
                         {transcriber.isComparing ? t.upload.compareRunning : t.upload.compareBtn}
                       </button>
                     )}
                   </div>
+
+                  {canCompareGroqModels && (
+                    <label className="inline-check-label">
+                      <input
+                        type="checkbox"
+                        checked={compareIncludeAudioModes}
+                        onChange={(e) => setCompareIncludeAudioModes(e.target.checked)}
+                      />
+                      <span>{t.upload.compareIncludeAudioModes}</span>
+                    </label>
+                  )}
 
                   {startDisabledReason && (
                     <p id="start-disabled-reason" className="cta-disabled-reason" role="note">
@@ -292,7 +333,7 @@ export default function App() {
               </section>
             )}
 
-            {/* Groq Model Comparison Results (Turbo vs Large V3 + Measurable WER/CER) */}
+            {/* Groq Model & Original-vs-Optimized Comparison Results */}
             {transcriber.comparisonRuns.length > 0 && (
               <section className="surface-card compare-results-card" aria-label={t.upload.compareTitle}>
                 <div className="section-header-row">
@@ -327,7 +368,10 @@ export default function App() {
                         className="btn btn-secondary btn-sm"
                         disabled={transcriber.isComparing}
                         onClick={() =>
-                          void transcriber.runGroqModelComparison(comparisonRefText)
+                          void transcriber.runGroqModelComparison(
+                            comparisonRefText,
+                            compareIncludeAudioModes
+                          )
                         }
                       >
                         {t.upload.compareRunWithRefBtn}
@@ -340,9 +384,10 @@ export default function App() {
                   {transcriber.comparisonRuns.map((run) => (
                     <article key={run.id} className="compare-run-box">
                       <div className="compare-run-head">
-                        <strong dir="ltr">{run.model}</strong>
+                        <strong dir="ltr">{run.label}</strong>
                         <span className="meta-badge" dir="ltr">
-                          {(run.durationMs / 1000).toFixed(2)}s
+                          {(run.durationMs / 1000).toFixed(2)}s ·{' '}
+                          {formatBytes(run.uploadBytes, preferences.uiLanguage)}
                         </span>
                       </div>
                       {run.error ? (
@@ -354,6 +399,9 @@ export default function App() {
                               <bdi dir="ltr">
                                 {formatWordCount(run.wordCount, preferences.uiLanguage)}
                               </bdi>
+                            </span>
+                            <span className="muted-caption" dir="ltr">
+                              {run.apiRequests} req · {run.billedSeconds}s billed
                             </span>
                             {run.reviewSegmentCount > 0 && (
                               <span className="status-pill tone-warning">
@@ -393,7 +441,7 @@ export default function App() {
               </section>
             )}
 
-            {/* Processing Interface */}
+            {/* Real Stage Processing Interface */}
             {showProcessingPanel && (
               <StatusPanel
                 t={t}
@@ -420,11 +468,12 @@ export default function App() {
                 t={t}
                 error={transcriber.appError}
                 onRetry={transcriber.retryAfterError}
+                onRetryOriginalAudio={transcriber.retryWithOriginalAudio}
                 onOpenSettings={() => navigateTo('settings')}
               />
             )}
 
-            {/* Synchronized Audio Player + Bilingual Transcript Editor */}
+            {/* Synchronized Original Audio Player + Bilingual Transcript Editor */}
             {showWorkspaceEditor && (
               <div className="editor-workspace-stack">
                 <AudioPlayer
@@ -494,6 +543,7 @@ export default function App() {
             onClearAllHistory={transcriber.clearAllHistory}
             onSyncGroqModel={transcriber.setGroqModel}
             onSyncAudioLanguage={transcriber.setLanguage}
+            onSyncAudioMode={transcriber.setAudioMode}
             onShowToast={showToast}
           />
         )}

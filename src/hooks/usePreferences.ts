@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import { TRANSLATIONS } from '../i18n/translations';
 import { getStoredKeyScope, setStoredKeyScope } from '../lib/keyStorage';
-import type { AppRoute, LectureLanguage, ThemeMode, UserPreferences } from '../types';
+import type {
+  AppRoute,
+  AudioSourceMode,
+  GroqAccountTier,
+  LectureLanguage,
+  ThemeMode,
+  UserPreferences,
+} from '../types';
 
-export const PREFERENCES_STORAGE_KEY = 'tafreegh_preferences_v2';
-const LEGACY_PREFERENCES_KEY = 'tafreegh_preferences_v1';
+export const PREFERENCES_STORAGE_KEY = 'tafreegh_preferences_v3';
+const LEGACY_KEYS = ['tafreegh_preferences_v2', 'tafreegh_preferences_v1'];
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   uiLanguage: 'ar',
@@ -12,31 +19,39 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   transcriptFontSize: 'md',
   includeTimestamps: true,
   keyStorageScope: getStoredKeyScope(),
+  groqTier: 'free',
   defaultGroqModel: 'whisper-large-v3-turbo',
-  defaultAudioLanguage: 'mixed',
+  defaultAudioLanguage: 'auto',
+  defaultAudioMode: 'original',
 };
 
-function parseAudioLanguage(val: unknown, fallback: LectureLanguage): LectureLanguage {
-  if (val === 'mixed' || val === 'ar' || val === 'en' || val === 'auto') {
-    return val;
-  }
-  return fallback;
+function parseAudioLanguage(val: unknown): LectureLanguage {
+  if (val === 'ar') return 'ar';
+  if (val === 'en') return 'en';
+  return 'auto';
 }
 
 function readStoredPreferences(): UserPreferences {
   try {
     if (typeof localStorage === 'undefined') return DEFAULT_PREFERENCES;
-    const rawV2 = localStorage.getItem(PREFERENCES_STORAGE_KEY);
-    const rawLegacy = rawV2 ? null : localStorage.getItem(LEGACY_PREFERENCES_KEY);
-    const sourceRaw = rawV2 || rawLegacy;
+    let sourceRaw = localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    const isV3 = Boolean(sourceRaw);
+    if (!sourceRaw) {
+      for (const k of LEGACY_KEYS) {
+        const r = localStorage.getItem(k);
+        if (r) {
+          sourceRaw = r;
+          break;
+        }
+      }
+    }
     if (!sourceRaw) return DEFAULT_PREFERENCES;
 
     const parsed = JSON.parse(sourceRaw) as Partial<UserPreferences>;
-
-    // In v2, 'mixed' (Arabic + English Mixed) is the default unless explicitly changed in v2
-    const audioLang: LectureLanguage = rawV2
-      ? parseAudioLanguage(parsed.defaultAudioLanguage, 'mixed')
-      : 'mixed';
+    const groqTier: GroqAccountTier =
+      parsed.groqTier === 'developer' ? 'developer' : 'free';
+    const defaultAudioMode: AudioSourceMode =
+      parsed.defaultAudioMode === 'optimized' ? 'optimized' : 'original';
 
     return {
       uiLanguage: parsed.uiLanguage === 'en' ? 'en' : 'ar',
@@ -53,11 +68,14 @@ function readStoredPreferences(): UserPreferences {
         typeof parsed.includeTimestamps === 'boolean' ? parsed.includeTimestamps : true,
       keyStorageScope:
         parsed.keyStorageScope === 'session' ? 'session' : getStoredKeyScope(),
+      groqTier,
       defaultGroqModel:
         parsed.defaultGroqModel === 'whisper-large-v3'
           ? 'whisper-large-v3'
           : 'whisper-large-v3-turbo',
-      defaultAudioLanguage: audioLang,
+      // Auto Detect is always default unless user explicitly saved 'ar' or 'en' in v3
+      defaultAudioLanguage: isV3 ? parseAudioLanguage(parsed.defaultAudioLanguage) : 'auto',
+      defaultAudioMode,
     };
   } catch {
     return DEFAULT_PREFERENCES;

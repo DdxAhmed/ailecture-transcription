@@ -15,25 +15,27 @@ export const GROQ_WHISPER_MODEL: GroqModelId = 'whisper-large-v3-turbo';
 export const GROQ_MODEL_OPTIONS: GroqModelOption[] = [
   {
     id: 'whisper-large-v3-turbo',
-    labelAr: 'Whisper Large V3 Turbo (الافتراضي — سريع واقتصادي)',
-    labelEn: 'Whisper Large V3 Turbo (Default — Fast & Economical)',
-    costNoteAr: 'حصة مجانية أكبر · $0.04 لكل ساعة صوتية',
-    costNoteEn: 'Higher free quota · $0.04 / audio hour',
+    labelAr: 'Whisper Large V3 Turbo (الافتراضي — سريع وأقل هلوسة في الصمت)',
+    labelEn: 'Whisper Large V3 Turbo (Default — Fast & Stable)',
+    costNoteAr: '$0.04 لكل ساعة صوتية (حد أدنى 10 ثوانٍ للطلب)',
+    costNoteEn: '$0.04 / audio hour (10s min billed per request)',
+    hourlyRateUsd: 0.04,
     descAr:
-      'سرعة فائقة واستهلاك منخفض للحصة مع دقة ممتازة للمحاضرات العربية والمصطلحات الإنجليزية الواضحة.',
+      'نسخة مقطّرة سريعة واقتصادية، أقل عرضة للهلوسة أثناء الصمت وتعمل بكفاءة ممتازة مع العربية والإنجليزية.',
     descEn:
-      'Very fast with low quota usage and strong accuracy on clear mixed Arabic/English lectures.',
+      'Fast distilled decoder with low quota usage and strong stability across Arabic, English, and pauses.',
   },
   {
     id: 'whisper-large-v3',
-    labelAr: 'Whisper Large V3 (الكامل — للصوت الصعب واللهجات)',
-    labelEn: 'Whisper Large V3 (Full — Noisy Audio & Heavy Accents)',
-    costNoteAr: 'يستهلك حصة أكبر · $0.111 لكل ساعة صوتية',
-    costNoteEn: 'Higher quota usage · $0.111 / audio hour',
+    labelAr: 'Whisper Large V3 (الكامل — للصوت الصعب مع تحسين الصوت)',
+    labelEn: 'Whisper Large V3 (Full — Best Paired with Clean/Optimized Audio)',
+    costNoteAr: '$0.111 لكل ساعة صوتية (حد أدنى 10 ثوانٍ للطلب)',
+    costNoteEn: '$0.111 / audio hour (10s min billed per request)',
+    hourlyRateUsd: 0.111,
     descAr:
-      'نسخة الموديل الكاملة للتسجيلات البعيدة أو المتداخلة؛ قارن بينهما على تسجيلك لاختيار الأنسب.',
+      'الموديل الكامل بـ 32 طبقة؛ أدق في بعض اللهجات والمصطلحات المعقدة لكنه أكثر حساسية للصمت الطويل والضوضاء.',
     descEn:
-      'Full decoder depth for distant lecture-hall mics or dense code-switching; compare both on your audio.',
+      'Full 32-layer model; can capture subtle accents better, but is more sensitive to dead-air silence and low volume.',
   },
 ];
 
@@ -137,8 +139,11 @@ export async function testGroqApiConnection(
 }
 
 /**
- * Construct multipart FormData for Groq `/openai/v1/audio/transcriptions`.
- * Exported for deterministic unit inspection of language & decoding parameters.
+ * Construct multipart FormData for Groq `/openai/v1/audio/transcriptions`:
+ * - Auto Detect ('auto'): omits `language` so Groq Whisper detects spoken language(s) automatically
+ *   without translating, preserving Arabic in Arabic script and English in Latin script.
+ * - Arabic ('ar'): sets `language="ar"`.
+ * - English ('en'): sets `language="en"`.
  */
 export function buildGroqFormData(params: {
   audioBlob: Blob;
@@ -154,9 +159,6 @@ export function buildGroqFormData(params: {
   formData.append('response_format', params.includeTimestamps ? 'verbose_json' : 'json');
   formData.append('temperature', '0');
 
-  // CRITICAL: Only set `language` when the user explicitly selects monolingual Arabic ('ar')
-  // or monolingual English ('en'). In 'mixed' (default) and 'auto' modes, omit `language`
-  // so Whisper preserves Arabic speech in Arabic script and English words in Latin script.
   if (params.language === 'ar' || params.language === 'en') {
     formData.append('language', params.language);
   }
@@ -167,6 +169,10 @@ export function buildGroqFormData(params: {
   return formData;
 }
 
+/**
+ * Parse Groq response and filter extreme dead-air Whisper Large V3 silence artifacts
+ * while preserving genuine speech and actual acoustic metadata (`avg_logprob`, `no_speech_prob`, `compression_ratio`).
+ */
 export function parseGroqResponse(bodyText: string): GroqChunkResult {
   const parsed = JSON.parse(bodyText) as {
     text?: string;
@@ -180,45 +186,75 @@ export function parseGroqResponse(bodyText: string): GroqChunkResult {
     }>;
   };
 
-  const text = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
-  const segments: GroqSegmentResult[] = Array.isArray(parsed?.segments)
-    ? parsed.segments
-        .filter(
-          (s) =>
-            typeof s?.start === 'number' &&
-            typeof s?.end === 'number' &&
-            typeof s?.text === 'string' &&
-            s.text.trim().length > 0
-        )
-        .map((s) => {
-          // Only attach metadata values when genuinely returned as finite numbers by Groq
-          const avgLogprob =
-            typeof s.avg_logprob === 'number' && Number.isFinite(s.avg_logprob)
-              ? s.avg_logprob
-              : undefined;
-          const noSpeechProb =
-            typeof s.no_speech_prob === 'number' && Number.isFinite(s.no_speech_prob)
-              ? s.no_speech_prob
-              : undefined;
-          const compressionRatio =
-            typeof s.compression_ratio === 'number' && Number.isFinite(s.compression_ratio)
-              ? s.compression_ratio
-              : undefined;
+  if (!Array.isArray(parsed?.segments)) {
+    const text = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
+    return { text, segments: [] };
+  }
 
-          const seg: GroqSegmentResult = {
-            start: Number(s.start),
-            end: Number(s.end),
-            text: String(s.text).trim(),
-            avgLogprob,
-            noSpeechProb,
-            compressionRatio,
-          };
-          seg.quality = classifySegmentQuality(seg);
-          return seg;
-        })
-    : [];
+  const segments: GroqSegmentResult[] = [];
+  for (const s of parsed.segments) {
+    if (
+      typeof s?.start !== 'number' ||
+      typeof s?.end !== 'number' ||
+      typeof s?.text !== 'string'
+    ) {
+      continue;
+    }
 
-  return { text, segments };
+    const cleanText = s.text.trim();
+    if (!cleanText) continue;
+
+    const avgLogprob =
+      typeof s.avg_logprob === 'number' && Number.isFinite(s.avg_logprob)
+        ? s.avg_logprob
+        : undefined;
+    const noSpeechProb =
+      typeof s.no_speech_prob === 'number' && Number.isFinite(s.no_speech_prob)
+        ? s.no_speech_prob
+        : undefined;
+    const compressionRatio =
+      typeof s.compression_ratio === 'number' && Number.isFinite(s.compression_ratio)
+        ? s.compression_ratio
+        : undefined;
+
+    // Drop extreme non-speech hallucinations (e.g. V3 dead-air phantom text when no_speech_prob >= 0.88 & avg_logprob <= -1.0)
+    if (
+      typeof noSpeechProb === 'number' &&
+      noSpeechProb >= 0.88 &&
+      typeof avgLogprob === 'number' &&
+      avgLogprob <= -1.0
+    ) {
+      continue;
+    }
+    if (
+      typeof noSpeechProb === 'number' &&
+      noSpeechProb >= 0.75 &&
+      /^[\s.,!؟?…\-_]+$/.test(cleanText)
+    ) {
+      continue;
+    }
+
+    const seg: GroqSegmentResult = {
+      start: Number(s.start),
+      end: Number(s.end),
+      text: cleanText,
+      avgLogprob,
+      noSpeechProb,
+      compressionRatio,
+    };
+    seg.quality = classifySegmentQuality(seg);
+    segments.push(seg);
+  }
+
+  // Reconstruct chunk text from surviving segments if segments were returned so filtered dead-air artifacts don't linger
+  const reconstructedText =
+    segments.length > 0
+      ? segments.map((s) => s.text).join(' ').trim()
+      : typeof parsed?.text === 'string'
+      ? parsed.text.trim()
+      : '';
+
+  return { text: reconstructedText, segments };
 }
 
 function sendGroqWithXhr(params: {
@@ -396,8 +432,10 @@ export async function transcribeChunkWithGroq(
   }
 
   const effectiveFileName =
-    params.fileName || `lecture-chunk-${params.chunkIndex + 1}.wav`;
+    params.fileName || `lecture-chunk-${params.chunkIndex + 1}.flac`;
   const effectiveModel = params.model || GROQ_WHISPER_MODEL;
+
+  let uploadCompleted = false;
 
   const makeForm = () =>
     buildGroqFormData({
@@ -415,16 +453,23 @@ export async function transcribeChunkWithGroq(
       apiKey: cleanedKey,
       signal: params.signal,
       onUploadProgress: params.onUploadProgress,
-      onUploadFinished: params.onUploadFinished,
+      onUploadFinished: () => {
+        uploadCompleted = true;
+        params.onUploadFinished?.();
+      },
     });
   } catch (err) {
+    // IMPORTANT BILLING GUARD: Only auto-fallback to fetch() if XHR failed BEFORE upload completed!
+    // If upload already completed, Groq may have already received and billed the request — do NOT
+    // automatically re-submit; let the user explicitly decide whether to retry.
     if (
+      !uploadCompleted &&
       err instanceof GroqApiError &&
       !err.isAborted &&
       err.isZeroStatusNetworkOrCors &&
       (typeof navigator === 'undefined' || navigator.onLine !== false)
     ) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1200));
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
       if (params.signal?.aborted) {
         throw new GroqApiError({
           message: 'Aborted during retry',

@@ -6,6 +6,7 @@ interface ErrorBannerProps {
   t: Translations;
   error: MappedAppError;
   onRetry: () => void;
+  onRetryOriginalAudio?: () => void;
   onOpenSettings?: () => void;
 }
 
@@ -13,6 +14,7 @@ export function ErrorBanner({
   t,
   error,
   onRetry,
+  onRetryOriginalAudio,
   onOpenSettings,
 }: ErrorBannerProps) {
   const [copiedDetails, setCopiedDetails] = useState(false);
@@ -52,6 +54,16 @@ export function ErrorBanner({
         <button type="button" className="btn btn-danger btn-sm" onClick={onRetry}>
           {t.errors.retryBtn}
         </button>
+
+        {error.suggestOriginalAudioRetry && onRetryOriginalAudio && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onRetryOriginalAudio}
+          >
+            {t.errors.retryOriginalBtn}
+          </button>
+        )}
 
         {error.suggestOpenSettings && onOpenSettings && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenSettings}>

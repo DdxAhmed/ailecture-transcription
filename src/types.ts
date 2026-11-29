@@ -7,24 +7,25 @@ export type SettingsTab = 'keys' | 'transcription' | 'appearance' | 'data';
 export type GroqModelId = 'whisper-large-v3-turbo' | 'whisper-large-v3';
 
 /**
- * Supported recording language modes (independent of UI language):
- * - 'mixed' (DEFAULT): Arabic + English Mixed code-switching. Omits `language` parameter
- *   and applies a short neutral bilingual orthographic cue so Arabic stays in Arabic script
- *   and English terms stay in Latin script without transliteration or translation.
- * - 'ar': Explicitly sets `language: "ar"` for pure Arabic recordings.
- * - 'en': Explicitly sets `language: "en"` for pure English recordings.
- * - 'auto': Unprimed automatic language detection (omits both `language` and bilingual cue)
- *   for recordings in other languages.
+ * Exactly three recording language options:
+ * - 'auto' (PERMANENT DEFAULT): Automatic language detection (omits `language` parameter;
+ *   preserves Arabic in Arabic script, English in Latin script, and natural code-switching).
+ * - 'ar': Arabic only (`language: "ar"`).
+ * - 'en': English only (`language: "en"`).
  */
-export type LectureLanguage = 'mixed' | 'ar' | 'en' | 'auto';
+export type LectureLanguage = 'auto' | 'ar' | 'en';
 
+export type AudioSourceMode = 'original' | 'optimized';
+export type GroqAccountTier = 'free' | 'developer';
 export type KeyStorageScope = 'local' | 'session';
 
 export type TranscriberStatus =
   | 'idle'
+  | 'inspecting-audio'
   | 'file-selected'
-  | 'decoding-audio'
+  | 'preprocessing-audio'
   | 'transcribing'
+  | 'processing-transcript'
   | 'done'
   | 'cancelled'
   | 'error';
@@ -35,6 +36,7 @@ export interface GroqModelOption {
   labelEn: string;
   costNoteAr: string;
   costNoteEn: string;
+  hourlyRateUsd: number;
   descAr: string;
   descEn: string;
 }
@@ -48,15 +50,44 @@ export interface LanguageOption {
 }
 
 export type TimelineStepKey =
-  | 'file-ready'
-  | 'audio-prepared'
+  | 'audio-inspected'
+  | 'audio-preprocessed'
   | 'groq-uploaded'
-  | 'transcribed';
+  | 'transcribed'
+  | 'transcript-processed';
 
 export interface CompletedStep {
   key: TimelineStepKey;
   labelAr: string;
   labelEn: string;
+}
+
+export interface AudioInspectionReport {
+  durationSeconds: number;
+  sizeBytes: number;
+  sampleRateHz: number;
+  channels: number;
+  stereoCorrelation: number | null;
+  hasPhaseCancellationRisk: boolean;
+  peakLinear: number;
+  peakDbFs: number;
+  rmsLinear: number;
+  rmsDbFs: number;
+  clippedSamples: number;
+  hasClippingWarning: boolean;
+  isQuietRecording: boolean;
+  hasLowFrequencyRumble: boolean;
+  longSilenceCount: number;
+  longSilenceSeconds: number;
+  recommendedMode: AudioSourceMode;
+  operationsNeeded: Array<
+    'stereo-to-mono' | 'phase-align' | 'resample-16k' | 'normalize-volume' | 'hum-filter' | 'trim-long-silence' | 'flac-compress'
+  >;
+}
+
+export interface TimelineAnchor {
+  compactedSec: number;
+  originalSec: number;
 }
 
 export interface SelectedAudioInfo {
@@ -65,6 +96,7 @@ export interface SelectedAudioInfo {
   format: string;
   sizeBytes: number;
   durationSeconds: number | null;
+  inspection?: AudioInspectionReport | null;
 }
 
 export type GroqChunkPhase =
@@ -100,6 +132,8 @@ export interface TranscriptionProgress {
   totalAudioSeconds: number;
   elapsedSeconds: number;
   estimatedRemainingSeconds: number | null;
+  apiRequestsUsed: number;
+  billedSecondsUsed: number;
 }
 
 export type SegmentQualityLevel =
@@ -137,8 +171,13 @@ export interface TranscriptEvaluationMetrics {
 
 export interface GroqModelComparisonRun {
   id: string;
+  label: string;
   model: GroqModelId;
+  audioMode: AudioSourceMode;
   durationMs: number;
+  uploadBytes: number;
+  apiRequests: number;
+  billedSeconds: number;
   wordCount: number;
   reviewSegmentCount: number;
   transcript: string;
@@ -158,6 +197,7 @@ export interface TranscriptSession {
   status: 'completed' | 'cancelled';
   modelUsed: string;
   audioLanguage: LectureLanguage;
+  audioModeUsed?: AudioSourceMode;
   transcript: string;
   segments: TranscriptSegment[];
   wordCount: number;
@@ -169,8 +209,10 @@ export interface UserPreferences {
   transcriptFontSize: TranscriptFontSize;
   includeTimestamps: boolean;
   keyStorageScope: KeyStorageScope;
+  groqTier: GroqAccountTier;
   defaultGroqModel: GroqModelId;
   defaultAudioLanguage: LectureLanguage;
+  defaultAudioMode: AudioSourceMode;
 }
 
 export type ErrorCode =
@@ -193,6 +235,7 @@ export interface MappedAppError {
   fix: string;
   technicalDetails: string;
   suggestOpenSettings?: boolean;
+  suggestOriginalAudioRetry?: boolean;
 }
 
 export interface AudioWindow {
@@ -200,7 +243,7 @@ export interface AudioWindow {
   start: number;
   /** Sample index where encoded audio ends */
   end: number;
-  /** Authoritative non-overlapping start sample index in the original lecture timeline */
+  /** Authoritative non-overlapping start sample index in the timeline */
   logicalStart: number;
 }
 
