@@ -116,7 +116,7 @@ export function TranscriptView({
   const [reviewFilterOnly, setReviewFilterOnly] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
-  // Inline single-segment editor state
+  // Inline single-segment editor state (preserves startSec & endSec timestamps)
   const [editingSegmentId, setEditingSegmentId] = useState<string | null>(null);
   const [editingSegmentDraft, setEditingSegmentDraft] = useState<string>('');
 
@@ -553,6 +553,15 @@ export function TranscriptView({
                   <article
                     key={seg.id}
                     className={`segment-row ${isActiveSeg ? 'is-active-segment' : ''} ${qualityClass}`}
+                    title={!isInlineEditing ? t.editor.clickSegmentHint : undefined}
+                    onClick={(e) => {
+                      if (isInlineEditing) return;
+                      // Do not seek if user is highlighting/selecting text
+                      const sel = window.getSelection?.()?.toString();
+                      if (sel && sel.length > 0) return;
+                      if ((e.target as HTMLElement).closest('button, textarea')) return;
+                      onSeekTo?.(seg.startSec);
+                    }}
                   >
                     <div className="segment-side-col">
                       <button
@@ -585,9 +594,13 @@ export function TranscriptView({
 
                     <div className="segment-content-col">
                       {qualityLabel && (
-                        <span className={`segment-quality-pill pill-${seg.quality}`}>
+                        <button
+                          type="button"
+                          className={`segment-quality-pill pill-${seg.quality}`}
+                          onClick={() => onSeekTo?.(seg.startSec)}
+                        >
                           {qualityLabel}
-                        </span>
+                        </button>
                       )}
 
                       {isInlineEditing ? (

@@ -3347,3 +3347,20 @@ h4,
 .author-credit {
   gap: 0.6rem;
 }
+
+
+/* Clickable Segment Seek & Groq Comparison Metrics Strip */
+.segment-row {
+  cursor: pointer;
+}
+
+.segment-quality-pill {
+  border: 0;
+  cursor: pointer;
+}
+
+.compare-metrics-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}

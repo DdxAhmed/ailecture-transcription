@@ -1,33 +1,41 @@
 import type {
   QualityThresholds,
   SegmentQualityLevel,
+  TranscriptEvaluationMetrics,
   TranscriptSegment,
 } from '../types';
 
 /**
- * Calibrated starting thresholds based on OpenAI/Groq Whisper verbose_json diagnostics
- * (avg_logprob, no_speech_prob, compression_ratio) and xAI word-level confidence scores.
- * Note: These represent model uncertainty heuristics rather than guaranteed word accuracy.
+ * Segment reliability heuristics using ONLY actual Groq `verbose_json` metadata
+ * (`avg_logprob`, `no_speech_prob`, `compression_ratio`) when returned by the API.
+ * Never fabricates confidence percentages or claims guaranteed accuracy.
  */
 export const DEFAULT_QUALITY_THRESHOLDS: QualityThresholds = {
   reviewLogprob: -0.48,
   lowLogprob: -0.85,
   silenceProb: 0.65,
   maxCompressionRatio: 2.35,
-  reviewConfidence: 0.8,
-  lowConfidence: 0.58,
 };
 
 export function classifySegmentQuality(
   segment: Pick<
     TranscriptSegment,
-    'avgLogprob' | 'noSpeechProb' | 'compressionRatio' | 'confidence'
+    'avgLogprob' | 'noSpeechProb' | 'compressionRatio'
   >,
   thresholds: QualityThresholds = DEFAULT_QUALITY_THRESHOLDS
 ): SegmentQualityLevel {
-  const { avgLogprob, noSpeechProb, compressionRatio, confidence } = segment;
+  const { avgLogprob, noSpeechProb, compressionRatio } = segment;
 
-  // 1. Probable silence / background noise hallucination warning
+  // If Groq did not return metadata for this segment, do not fabricate a warning
+  if (
+    typeof avgLogprob !== 'number' &&
+    typeof noSpeechProb !== 'number' &&
+    typeof compressionRatio !== 'number'
+  ) {
+    return 'good';
+  }
+
+  // 1. High no_speech_prob paired with weak logprob -> probable background noise / silence
   if (
     typeof noSpeechProb === 'number' &&
     noSpeechProb >= thresholds.silenceProb &&
@@ -36,20 +44,20 @@ export function classifySegmentQuality(
     return 'possible-silence';
   }
 
-  // 2. Repetition / hallucination compression ratio anomaly or very low logprob / confidence
+  // 2. Extreme repetition compression ratio or very low avg_logprob
   if (
-    (typeof compressionRatio === 'number' && compressionRatio > thresholds.maxCompressionRatio + 0.35) ||
-    (typeof avgLogprob === 'number' && avgLogprob <= thresholds.lowLogprob) ||
-    (typeof confidence === 'number' && confidence <= thresholds.lowConfidence)
+    (typeof compressionRatio === 'number' &&
+      compressionRatio > thresholds.maxCompressionRatio + 0.35) ||
+    (typeof avgLogprob === 'number' && avgLogprob <= thresholds.lowLogprob)
   ) {
     return 'low-confidence';
   }
 
-  // 3. Moderate uncertainty — flag for human review
+  // 3. Moderate acoustic uncertainty — flag subtly for human review
   if (
-    (typeof compressionRatio === 'number' && compressionRatio > thresholds.maxCompressionRatio) ||
-    (typeof avgLogprob === 'number' && avgLogprob <= thresholds.reviewLogprob) ||
-    (typeof confidence === 'number' && confidence <= thresholds.reviewConfidence)
+    (typeof compressionRatio === 'number' &&
+      compressionRatio > thresholds.maxCompressionRatio) ||
+    (typeof avgLogprob === 'number' && avgLogprob <= thresholds.reviewLogprob)
   ) {
     return 'needs-review';
   }
@@ -83,71 +91,153 @@ export function countFlaggedSegments(segments: TranscriptSegment[]): {
 }
 
 /**
- * Levenshtein distance helper for repeatable WER / CER evaluation on real reference transcripts.
+ * Standard dynamic-programming Levenshtein alignment returning total distance,
+ * deletions (missing words), and insertions.
  */
-function editDistance<T>(a: T[], b: T[]): number {
-  const m = a.length;
-  const n = b.length;
-  const dp = new Uint32Array(n + 1);
-  for (let j = 0; j <= n; j++) dp[j] = j;
+function alignSequences<T>(
+  ref: T[],
+  hyp: T[]
+): { distance: number; deletions: number; insertions: number; substitutions: number } {
+  const m = ref.length;
+  const n = hyp.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
 
   for (let i = 1; i <= m; i++) {
-    let prevDiag = dp[0];
-    dp[0] = i;
     for (let j = 1; j <= n; j++) {
-      const temp = dp[j];
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prevDiag + cost);
-      prevDiag = temp;
+      const cost = ref[i - 1] === hyp[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1, // deletion (missing from hypothesis)
+        dp[i][j - 1] + 1, // insertion (extra/duplicated in hypothesis)
+        dp[i - 1][j - 1] + cost // match or substitution
+      );
     }
   }
-  return dp[n];
+
+  let i = m;
+  let j = n;
+  let deletions = 0;
+  let insertions = 0;
+  let substitutions = 0;
+
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && ref[i - 1] === hyp[j - 1] && dp[i][j] === dp[i - 1][j - 1]) {
+      i--;
+      j--;
+    } else if (
+      i > 0 &&
+      j > 0 &&
+      dp[i][j] === dp[i - 1][j - 1] + 1
+    ) {
+      substitutions++;
+      i--;
+      j--;
+    } else if (i > 0 && dp[i][j] === dp[i - 1][j] + 1) {
+      deletions++;
+      i--;
+    } else {
+      insertions++;
+      j--;
+    }
+  }
+
+  return { distance: dp[m][n], deletions, insertions, substitutions };
 }
 
-export interface TranscriptEvaluationMetrics {
-  wordErrorRate: number;
-  characterErrorRate: number;
-  preservedEnglishTermsRatio: number;
+function countConsecutiveDuplicates(words: string[]): number {
+  let duplicates = 0;
+  let i = 0;
+  while (i < words.length) {
+    let matchedLen = 0;
+    const maxN = Math.min(12, i, words.length - i);
+    for (let n = maxN; n >= 1; n--) {
+      let same = true;
+      for (let k = 0; k < n; k++) {
+        if (words[i - n + k] !== words[i + k]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        matchedLen = n;
+        break;
+      }
+    }
+    if (matchedLen > 0) {
+      duplicates += matchedLen;
+      i += matchedLen;
+    } else {
+      i += 1;
+    }
+  }
+  return duplicates;
 }
 
 /**
- * Reproducible WER, CER, and English-term preservation calculator for A/B testing against verified text.
+ * Reproducible evaluation of a hypothesis transcript against a manually verified reference:
+ * - Word Error Rate (WER)
+ * - Character Error Rate (CER)
+ * - Arabic transcription word accuracy (0..1)
+ * - English technical-term spelling accuracy (0..1)
+ * - Missing word count (deletions)
+ * - Duplicated word count (consecutive/seam word or phrase repetitions)
  */
 export function evaluateTranscriptAgainstReference(
   hypothesis: string,
-  reference: string,
-  expectedEnglishTerms: string[] = []
+  reference: string
 ): TranscriptEvaluationMetrics {
-  const norm = (s: string) =>
+  const normText = (s: string) =>
     s
-      .replace(/[.,!؟?،؛:"'()[\]{}]/g, ' ')
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/[.,!؟?،؛:"'()[\]{}«»—–]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .toLowerCase();
 
-  const hypNorm = norm(hypothesis);
-  const refNorm = norm(reference);
+  const hypNorm = normText(hypothesis);
+  const refNorm = normText(reference);
 
   const hypWords = hypNorm ? hypNorm.split(' ') : [];
   const refWords = refNorm ? refNorm.split(' ') : [];
-  const wer = refWords.length > 0 ? editDistance(refWords, hypWords) / refWords.length : 0;
+
+  const wordAlign = alignSequences(refWords, hypWords);
+  const wer = refWords.length > 0 ? wordAlign.distance / refWords.length : 0;
 
   const hypChars = Array.from(hypNorm.replace(/\s+/g, ''));
   const refChars = Array.from(refNorm.replace(/\s+/g, ''));
-  const cer = refChars.length > 0 ? editDistance(refChars, hypChars) / refChars.length : 0;
+  const charAlign = alignSequences(refChars, hypChars);
+  const cer = refChars.length > 0 ? charAlign.distance / refChars.length : 0;
 
-  let preserved = 0;
-  for (const term of expectedEnglishTerms) {
-    if (hypNorm.includes(term.trim().toLowerCase())) {
-      preserved++;
-    }
-  }
-  const preservedRatio =
-    expectedEnglishTerms.length > 0 ? preserved / expectedEnglishTerms.length : 1;
+  // Separate Arabic-script words vs Latin/English technical words for domain breakdown
+  const isArabicWord = (w: string) => /[\u0600-\u06FF]/.test(w);
+  const isLatinWord = (w: string) => /[a-z]/i.test(w);
+
+  const refArabic = refWords.filter(isArabicWord);
+  const hypArabic = hypWords.filter(isArabicWord);
+  const arAlign = alignSequences(refArabic, hypArabic);
+  const arabicAcc =
+    refArabic.length > 0
+      ? Math.max(0, 1 - arAlign.distance / refArabic.length)
+      : 1;
+
+  const refLatin = refWords.filter(isLatinWord);
+  const hypLatin = hypWords.filter(isLatinWord);
+  const enAlign = alignSequences(refLatin, hypLatin);
+  const englishAcc =
+    refLatin.length > 0
+      ? Math.max(0, 1 - enAlign.distance / refLatin.length)
+      : 1;
+
+  const duplicatedWordCount = countConsecutiveDuplicates(hypWords);
 
   return {
     wordErrorRate: Number(wer.toFixed(4)),
     characterErrorRate: Number(cer.toFixed(4)),
-    preservedEnglishTermsRatio: Number(preservedRatio.toFixed(4)),
+    arabicWordAccuracy: Number(arabicAcc.toFixed(4)),
+    englishTermAccuracy: Number(englishAcc.toFixed(4)),
+    missingWordCount: wordAlign.deletions,
+    duplicatedWordCount,
   };
 }

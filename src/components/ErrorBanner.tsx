@@ -7,7 +7,6 @@ interface ErrorBannerProps {
   error: MappedAppError;
   onRetry: () => void;
   onOpenSettings?: () => void;
-  onSwitchToOffline?: () => void;
 }
 
 export function ErrorBanner({
@@ -15,7 +14,6 @@ export function ErrorBanner({
   error,
   onRetry,
   onOpenSettings,
-  onSwitchToOffline,
 }: ErrorBannerProps) {
   const [copiedDetails, setCopiedDetails] = useState(false);
 
@@ -58,12 +56,6 @@ export function ErrorBanner({
         {error.suggestOpenSettings && onOpenSettings && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenSettings}>
             {t.errors.openSettingsBtn}
-          </button>
-        )}
-
-        {error.suggestOfflineFallback && onSwitchToOffline && (
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onSwitchToOffline}>
-            {t.errors.switchOfflineBtn}
           </button>
         )}
 

@@ -42,6 +42,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState(-1);
   const [seekRequest, setSeekRequest] = useState<{ timeSec: number; nonce: number } | null>(null);
+  const [comparisonRefText, setComparisonRefText] = useState('');
 
   const navigateTo = useCallback((nextRoute: AppRoute) => {
     setRouteState(nextRoute);
@@ -151,35 +152,19 @@ export default function App() {
     transcriber.status === 'done' ||
     transcriber.status === 'transcribing';
 
-  // Contextual disabled reason directly beneath Start Transcription button
-  const missingSelectedProviderKey =
-    (transcriber.engine === 'groq' && !transcriber.hasGroqKey) ||
-    (transcriber.engine === 'xai' && !transcriber.hasXaiKey);
-
   const isStartDisabled =
-    transcriber.isWorking || !transcriber.selectedAudio || missingSelectedProviderKey;
+    transcriber.isWorking || !transcriber.selectedAudio || !transcriber.hasGroqKey;
 
   const startDisabledReason = transcriber.isWorking
     ? t.upload.disabledReasonBusy
     : !transcriber.selectedAudio
     ? t.upload.disabledReasonNoFile
-    : transcriber.engine === 'groq' && !transcriber.hasGroqKey
+    : !transcriber.hasGroqKey
     ? t.upload.disabledReasonNoGroqKey
-    : transcriber.engine === 'xai' && !transcriber.hasXaiKey
-    ? t.upload.disabledReasonNoXaiKey
     : null;
 
-  const hasActiveProviderKey =
-    transcriber.engine === 'offline'
-      ? true
-      : transcriber.engine === 'xai'
-      ? transcriber.hasXaiKey
-      : transcriber.hasGroqKey;
-
-  const canRunAbComparison =
-    Boolean(transcriber.selectedAudio) &&
-    !transcriber.isWorking &&
-    (transcriber.hasGroqKey || transcriber.hasXaiKey);
+  const canCompareGroqModels =
+    Boolean(transcriber.selectedAudio) && !transcriber.isWorking && transcriber.hasGroqKey;
 
   return (
     <AppShell
@@ -193,7 +178,7 @@ export default function App() {
       onToggleLanguage={handleToggleLanguage}
       theme={preferences.theme}
       onCycleTheme={handleCycleTheme}
-      hasActiveProviderKey={hasActiveProviderKey}
+      hasActiveProviderKey={transcriber.hasGroqKey}
       historyCount={transcriber.historySessions.length}
       isWorking={transcriber.isWorking}
     >
@@ -220,7 +205,7 @@ export default function App() {
           />
         )}
 
-        {/* 2. TRANSCRIBE & PROFESSIONAL EDITOR WORKSPACE */}
+        {/* 2. TRANSCRIBE & SYNCED EDITOR WORKSPACE */}
         {route === 'transcribe' && (
           <div className="page-stack page-enter">
             <header className="page-header">
@@ -248,7 +233,7 @@ export default function App() {
                 )}
             </header>
 
-            {/* Upload & Engine Settings Card */}
+            {/* Upload & Groq Settings Card */}
             {showUploadPanel && (
               <section className="surface-card upload-setup-card">
                 <FilePicker
@@ -263,29 +248,12 @@ export default function App() {
                 <ModelSettings
                   t={t}
                   uiLanguage={preferences.uiLanguage}
-                  engine={transcriber.engine}
                   groqModel={transcriber.groqModel}
                   hasGroqKey={transcriber.hasGroqKey}
-                  hasXaiKey={transcriber.hasXaiKey}
-                  modelId={transcriber.modelId}
                   language={transcriber.language}
-                  terminology={transcriber.terminology}
-                  terminologyPresets={transcriber.terminologyPresets}
-                  normalizeLoudness={preferences.normalizeLoudness}
-                  noiseReduction={preferences.noiseReduction}
-                  pendingOfflineConfirm={transcriber.pendingOfflineConfirm}
                   disabled={transcriber.isWorking}
-                  onEngineChange={transcriber.setEngine}
                   onGroqModelChange={transcriber.setGroqModel}
-                  onModelChange={transcriber.setModelId}
                   onLanguageChange={transcriber.setLanguage}
-                  onTerminologyChange={transcriber.setTerminology}
-                  onSavePreset={transcriber.addTerminologyPreset}
-                  onDeletePreset={transcriber.removeTerminologyPreset}
-                  onToggleNormalize={(val) => updatePreferences({ normalizeLoudness: val })}
-                  onToggleNoiseReduction={(val) => updatePreferences({ noiseReduction: val })}
-                  onConfirmOfflineDownload={transcriber.confirmOfflineDownloadAndStart}
-                  onCancelOfflineDownload={transcriber.cancelOfflineDownloadPrompt}
                   onOpenSettings={() => navigateTo('settings')}
                 />
 
@@ -301,12 +269,14 @@ export default function App() {
                       {t.upload.startBtn}
                     </button>
 
-                    {canRunAbComparison && (
+                    {canCompareGroqModels && (
                       <button
                         type="button"
                         className="btn btn-secondary btn-lg"
                         disabled={transcriber.isComparing}
-                        onClick={() => void transcriber.runProviderComparison()}
+                        onClick={() =>
+                          void transcriber.runGroqModelComparison(comparisonRefText)
+                        }
                       >
                         {transcriber.isComparing ? t.upload.compareRunning : t.upload.compareBtn}
                       </button>
@@ -322,7 +292,7 @@ export default function App() {
               </section>
             )}
 
-            {/* Reproducible Provider A/B Comparison Results */}
+            {/* Groq Model Comparison Results (Turbo vs Large V3 + Measurable WER/CER) */}
             {transcriber.comparisonRuns.length > 0 && (
               <section className="surface-card compare-results-card" aria-label={t.upload.compareTitle}>
                 <div className="section-header-row">
@@ -339,15 +309,40 @@ export default function App() {
                   </button>
                 </div>
 
+                <div className="field">
+                  <label htmlFor="compare-ref-textarea">{t.upload.compareRefLabel}</label>
+                  <textarea
+                    id="compare-ref-textarea"
+                    className="text-input terminology-textarea"
+                    dir="auto"
+                    rows={2}
+                    value={comparisonRefText}
+                    onChange={(e) => setComparisonRefText(e.target.value)}
+                    placeholder={t.upload.compareRefPlaceholder}
+                  />
+                  {comparisonRefText.trim().length > 0 && (
+                    <div className="inline-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={transcriber.isComparing}
+                        onClick={() =>
+                          void transcriber.runGroqModelComparison(comparisonRefText)
+                        }
+                      >
+                        {t.upload.compareRunWithRefBtn}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 <div className="compare-runs-grid">
                   {transcriber.comparisonRuns.map((run) => (
                     <article key={run.id} className="compare-run-box">
                       <div className="compare-run-head">
-                        <strong dir="ltr">
-                          {run.provider.toUpperCase()} · {run.model}
-                        </strong>
+                        <strong dir="ltr">{run.model}</strong>
                         <span className="meta-badge" dir="ltr">
-                          {(run.durationMs / 1000).toFixed(1)}s
+                          {(run.durationMs / 1000).toFixed(2)}s
                         </span>
                       </div>
                       {run.error ? (
@@ -362,10 +357,31 @@ export default function App() {
                             </span>
                             {run.reviewSegmentCount > 0 && (
                               <span className="status-pill tone-warning">
-                                {run.reviewSegmentCount} ⚠
+                                <bdi dir="ltr">{run.reviewSegmentCount} ⚠</bdi>
                               </span>
                             )}
                           </div>
+
+                          {run.metrics && (
+                            <div className="compare-metrics-strip" dir="ltr">
+                              <span className="format-pill format-pill-sm">
+                                WER: {(run.metrics.wordErrorRate * 100).toFixed(1)}%
+                              </span>
+                              <span className="format-pill format-pill-sm">
+                                CER: {(run.metrics.characterErrorRate * 100).toFixed(1)}%
+                              </span>
+                              <span className="format-pill format-pill-sm">
+                                AR Acc: {(run.metrics.arabicWordAccuracy * 100).toFixed(1)}%
+                              </span>
+                              <span className="format-pill format-pill-sm">
+                                EN Acc: {(run.metrics.englishTermAccuracy * 100).toFixed(1)}%
+                              </span>
+                              <span className="format-pill format-pill-sm">
+                                Missing: {run.metrics.missingWordCount} · Dup: {run.metrics.duplicatedWordCount}
+                              </span>
+                            </div>
+                          )}
+
                           <p className="compare-run-text" dir="auto">
                             {run.transcript}
                           </p>
@@ -382,16 +398,10 @@ export default function App() {
               <StatusPanel
                 t={t}
                 uiLanguage={preferences.uiLanguage}
-                engine={transcriber.engine}
                 groqModel={transcriber.groqModel}
                 status={transcriber.status}
                 isStalled={transcriber.isStalled}
                 selectedAudio={transcriber.selectedAudio}
-                modelId={transcriber.modelId}
-                backend={transcriber.backend}
-                webgpuFallbackNotice={transcriber.webgpuFallbackNotice}
-                onDismissWebgpuNotice={transcriber.dismissWebgpuNotice}
-                downloadProgress={transcriber.downloadProgress}
                 groqChunks={transcriber.groqChunks}
                 rateLimitCountdown={transcriber.rateLimitCountdown}
                 onRetryRateLimitNow={transcriber.retryRateLimitNow}
@@ -411,11 +421,10 @@ export default function App() {
                 error={transcriber.appError}
                 onRetry={transcriber.retryAfterError}
                 onOpenSettings={() => navigateTo('settings')}
-                onSwitchToOffline={transcriber.switchToOfflineFallback}
               />
             )}
 
-            {/* Synchronized Audio Player + Professional Bilingual Transcript Editor */}
+            {/* Synchronized Audio Player + Bilingual Transcript Editor */}
             {showWorkspaceEditor && (
               <div className="editor-workspace-stack">
                 <AudioPlayer
@@ -479,17 +488,12 @@ export default function App() {
             savedGroqKey={transcriber.groqApiKey}
             onSaveGroqKey={transcriber.saveApiKey}
             onDeleteGroqKey={transcriber.removeApiKey}
-            savedXaiKey={transcriber.xaiApiKey}
-            onSaveXaiKey={transcriber.saveXaiKey}
-            onDeleteXaiKey={transcriber.removeXaiKey}
             historyCount={transcriber.historySessions.length}
             onExportHistoryBackup={handleExportHistoryBackup}
             onImportHistoryBackup={handleImportHistoryBackup}
             onClearAllHistory={transcriber.clearAllHistory}
-            onSyncEngine={transcriber.setEngine}
             onSyncGroqModel={transcriber.setGroqModel}
             onSyncAudioLanguage={transcriber.setLanguage}
-            onSyncOfflineModel={transcriber.setModelId}
             onShowToast={showToast}
           />
         )}

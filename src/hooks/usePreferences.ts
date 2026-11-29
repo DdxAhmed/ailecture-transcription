@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { TRANSLATIONS } from '../i18n/translations';
 import { getStoredKeyScope, setStoredKeyScope } from '../lib/keyStorage';
-import type { AppRoute, ThemeMode, UserPreferences } from '../types';
+import type { AppRoute, LectureLanguage, ThemeMode, UserPreferences } from '../types';
 
-export const PREFERENCES_STORAGE_KEY = 'tafreegh_preferences_v1';
+export const PREFERENCES_STORAGE_KEY = 'tafreegh_preferences_v2';
+const LEGACY_PREFERENCES_KEY = 'tafreegh_preferences_v1';
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   uiLanguage: 'ar',
@@ -11,30 +12,31 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   transcriptFontSize: 'md',
   includeTimestamps: true,
   keyStorageScope: getStoredKeyScope(),
-  defaultEngine: 'groq',
   defaultGroqModel: 'whisper-large-v3-turbo',
-  defaultXaiModel: 'grok-voice-transcribe-2.0',
-  defaultAudioLanguage: 'ar',
-  defaultOfflineModel: 'onnx-community/whisper-small',
-  normalizeLoudness: true,
-  noiseReduction: false,
+  defaultAudioLanguage: 'mixed',
 };
+
+function parseAudioLanguage(val: unknown, fallback: LectureLanguage): LectureLanguage {
+  if (val === 'mixed' || val === 'ar' || val === 'en' || val === 'auto') {
+    return val;
+  }
+  return fallback;
+}
 
 function readStoredPreferences(): UserPreferences {
   try {
     if (typeof localStorage === 'undefined') return DEFAULT_PREFERENCES;
-    const raw = localStorage.getItem(PREFERENCES_STORAGE_KEY);
-    if (!raw) return DEFAULT_PREFERENCES;
-    const parsed = JSON.parse(raw) as Omit<
-      Partial<UserPreferences>,
-      'defaultAudioLanguage'
-    > & {
-      defaultAudioLanguage?: string;
-    };
+    const rawV2 = localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    const rawLegacy = rawV2 ? null : localStorage.getItem(LEGACY_PREFERENCES_KEY);
+    const sourceRaw = rawV2 || rawLegacy;
+    if (!sourceRaw) return DEFAULT_PREFERENCES;
 
-    const rawLang = parsed.defaultAudioLanguage;
-    const audioLang =
-      rawLang === 'en' ? 'en' : rawLang === 'mixed' || rawLang === 'auto' ? 'mixed' : 'ar';
+    const parsed = JSON.parse(sourceRaw) as Partial<UserPreferences>;
+
+    // In v2, 'mixed' (Arabic + English Mixed) is the default unless explicitly changed in v2
+    const audioLang: LectureLanguage = rawV2
+      ? parseAudioLanguage(parsed.defaultAudioLanguage, 'mixed')
+      : 'mixed';
 
     return {
       uiLanguage: parsed.uiLanguage === 'en' ? 'en' : 'ar',
@@ -51,26 +53,11 @@ function readStoredPreferences(): UserPreferences {
         typeof parsed.includeTimestamps === 'boolean' ? parsed.includeTimestamps : true,
       keyStorageScope:
         parsed.keyStorageScope === 'session' ? 'session' : getStoredKeyScope(),
-      defaultEngine:
-        parsed.defaultEngine === 'offline' || parsed.defaultEngine === 'xai'
-          ? parsed.defaultEngine
-          : 'groq',
       defaultGroqModel:
         parsed.defaultGroqModel === 'whisper-large-v3'
           ? 'whisper-large-v3'
           : 'whisper-large-v3-turbo',
-      defaultXaiModel: 'grok-voice-transcribe-2.0',
       defaultAudioLanguage: audioLang,
-      defaultOfflineModel:
-        parsed.defaultOfflineModel === 'onnx-community/whisper-tiny' ||
-        parsed.defaultOfflineModel === 'onnx-community/whisper-base' ||
-        parsed.defaultOfflineModel === 'onnx-community/whisper-small'
-          ? parsed.defaultOfflineModel
-          : 'onnx-community/whisper-small',
-      normalizeLoudness:
-        typeof parsed.normalizeLoudness === 'boolean' ? parsed.normalizeLoudness : true,
-      noiseReduction:
-        typeof parsed.noiseReduction === 'boolean' ? parsed.noiseReduction : false,
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -106,7 +93,6 @@ export function usePreferences(activeRoute: AppRoute = 'home') {
     });
   }, []);
 
-  // Sync 3-mode theme ('dark' | 'light' | 'auto') including system preference changes
   useEffect(() => {
     const applyTheme = () => {
       const effective = resolveEffectiveTheme(preferences.theme);
@@ -129,7 +115,6 @@ export function usePreferences(activeRoute: AppRoute = 'home') {
     return undefined;
   }, [preferences.theme]);
 
-  // Sync html lang, html dir, document.title, and meta description whenever UI language or route changes
   useEffect(() => {
     const html = document.documentElement;
     const t = TRANSLATIONS[preferences.uiLanguage];

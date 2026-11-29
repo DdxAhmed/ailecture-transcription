@@ -2,23 +2,17 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
-/**
- * اسم المستودع الافتراضي على GitHub Pages عند البناء محلياً.
- * عند النشر عبر GitHub Actions يُقرأ اسم المستودع تلقائياً من GITHUB_REPOSITORY.
- */
 const DEFAULT_REPO_SUBPATH = '/ailecture-transcription/';
 
 function resolveBasePath(command: 'build' | 'serve'): string {
   if (process.env.VITE_BASE_PATH) {
     return process.env.VITE_BASE_PATH;
   }
-  // Vercel يستضيف التطبيق على الجذر "/" مباشرة
   if (process.env.VERCEL) {
     return '/';
   }
   const ghRepo = process.env.GITHUB_REPOSITORY?.split('/')[1];
   if (ghRepo) {
-    // إذا كان المستودع من نوع <username>.github.io فالمسار الأساسي هو "/"
     return ghRepo.endsWith('.github.io') ? '/' : `/${ghRepo}/`;
   }
   return command === 'build' ? DEFAULT_REPO_SUBPATH : '/';
@@ -41,10 +35,10 @@ export default defineConfig(({ command }) => {
           'icons/icon-maskable-512.png',
         ],
         manifest: {
-          name: 'تفريغ — تفريغ المحاضرات الصوتية',
+          name: 'تفريغ — تفريغ المحاضرات بالعربية والإنجليزية',
           short_name: 'تفريغ',
           description:
-            'تحويل تسجيلات المحاضرات الصوتية إلى نص مكتوب مباشرة على جهازك دون إنترنت بعد التنزيل الأول.',
+            'تحويل تسجيلات المحاضرات الصوتية المختلطة بالعربية والإنجليزية إلى نص واضح ومنظّم مباشرة من متصفحك عبر Groq.',
           lang: 'ar',
           dir: 'rtl',
           display: 'standalone',
@@ -81,11 +75,8 @@ export default defineConfig(({ command }) => {
           ],
         },
         workbox: {
-          // السماح بتخزين حزم WASM الخاصة بـ ONNX Runtime ضمن هيكل التطبيق للعمل دون إنترنت
-          maximumFileSizeToCacheInBytes: 35 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2,wasm,mjs}'],
+          globPatterns: ['**/*.{js,css,html,png,svg,ico,woff2}'],
           navigateFallback: 'index.html',
-          // عدم اعتراض روابط نماذج Hugging Face لأن Transformers.js يدير تخزينها المؤقت بنفسه
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
@@ -101,30 +92,10 @@ export default defineConfig(({ command }) => {
                 },
               },
             },
-            {
-              urlPattern: /^https:\/\/cdn\.jsdelivr\.net\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'tafreegh-jsdelivr-wasm',
-                expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24 * 90,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
           ],
         },
       }),
     ],
-    worker: {
-      format: 'es',
-    },
-    optimizeDeps: {
-      exclude: ['@huggingface/transformers'],
-    },
     build: {
       target: 'es2022',
     },

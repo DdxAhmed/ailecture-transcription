@@ -1,51 +1,51 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ar" dir="rtl" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' https://api.groq.com https://api.x.ai https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self';"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' https://api.groq.com https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self';"
     />
-
-    <title>تفريغ — Tafreegh | تفريغ سريع للمحاضرات بالعربية والإنجليزية</title>
+    <meta name="theme-color" content="#080B18" />
     <meta
       name="description"
-      content="تفريغ سريع للمحاضرات والتسجيلات الصوتية بالعربية والإنجليزية مباشرة من متصفحك باستخدام مفتاحك الشخصي أو محلياً دون خادم."
+      content="تطبيق ويب يعمل بالكامل من متصفحك لتفريغ المحاضرات الصوتية المختلطة بالعربية والإنجليزية عبر Groq بمفتاحك الشخصي."
     />
-    <meta name="author" content="DdxAhmed" />
 
-    <!-- Social Sharing / Open Graph Metadata -->
+    <!-- Open Graph / Social Sharing Metadata -->
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="تفريغ — Tafreegh | Fast Lecture Transcription" />
+    <meta property="og:site_name" content="تفريغ — Tafreegh" />
+    <meta property="og:title" content="تفريغ | تفريغ المحاضرات بالعربية والإنجليزية" />
     <meta
       property="og:description"
-      content="Fast lecture transcription in Arabic, English, and mixed code-switching — 100% client-side BYOK."
+      content="حوّل تسجيلات المحاضرات المختلطة (العربية والمصطلحات الإنجليزية) إلى نص واضح ومنظّم مباشرة من متصفحك عبر Groq."
     />
-    <meta property="og:image" content="%BASE_URL%icons/icon-512.png" />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="تفريغ — Tafreegh | Fast Lecture Transcription" />
+    <meta name="twitter:title" content="تفريغ — Tafreegh Lecture Transcription" />
     <meta
       name="twitter:description"
-      content="Fast lecture transcription in Arabic, English, and mixed code-switching — 100% client-side BYOK."
+      content="Client-side BYOK lecture transcription for mixed Arabic and English recordings powered by Groq."
     />
-    <meta name="twitter:image" content="%BASE_URL%icons/icon-512.png" />
 
-    <meta name="theme-color" content="#080B18" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="تفريغ" />
-    <link rel="apple-touch-icon" sizes="180x180" href="%BASE_URL%icons/apple-touch-icon.png" />
-    <link rel="icon" type="image/png" sizes="192x192" href="%BASE_URL%icons/icon-192.png" />
 
-    <!-- Typography: Cairo (Arabic headings/UI), IBM Plex Sans Arabic (body/editor), Inter (English/Latin) -->
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+
+    <title>تفريغ | تفريغ المحاضرات بالعربية والإنجليزية</title>
   </head>
   <body>
     <div id="root"></div>

@@ -1,10 +1,10 @@
 {
-  "installCommand": "ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm install",
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/((?!assets/|icons/|manifest\\.webmanifest|sw\\.js|workbox-.*|og-image\\.png).*)",
+      "source": "/((?!assets/|manifest\\.webmanifest|sw\\.js|workbox-.*\\.js|favicon\\.svg|apple-touch-icon\\.png|pwa-.*\\.png).*)",
       "destination": "/index.html"
     }
   ]

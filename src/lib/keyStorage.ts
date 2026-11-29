@@ -1,132 +1,126 @@
 import type { KeyStorageScope } from '../types';
 
 /**
- * BYOK API Key Storage supporting both localStorage (persistent) and sessionStorage (tab-only).
- * Never logs, transmits to third parties, or embeds developer keys.
+ * Client-Side BYOK Key Manager for Groq API Keys.
+ * Supports:
+ * - 'local': persistent across browser restarts (localStorage)
+ * - 'session': cleared automatically as soon as the browser tab closes (sessionStorage)
+ *
+ * Security invariants:
+ * - Never logged to console or error stack traces.
+ * - Never included in exported transcripts or JSON history backups.
  */
 
-export type KeyProvider = 'groq' | 'xai';
+export const GROQ_API_KEY_STORAGE_KEY = 'tafreegh_groq_api_key_v1';
+export const KEY_STORAGE_SCOPE_KEY = 'tafreegh_key_storage_scope_v1';
 
-export const GROQ_KEY_STORAGE_NAME = 'tafreegh_groq_api_key_v1';
-export const XAI_KEY_STORAGE_NAME = 'tafreegh_xai_api_key_v1';
-export const KEY_SCOPE_STORAGE_NAME = 'tafreegh_key_storage_scope_v1';
-
-const KEY_NAMES: Record<KeyProvider, string> = {
-  groq: GROQ_KEY_STORAGE_NAME,
-  xai: XAI_KEY_STORAGE_NAME,
-};
-
-export function sanitizeProviderApiKey(rawKey: string): string {
-  return rawKey.trim().replace(/^["']+|["']+$/g, '').replace(/\s+/g, '');
+export function sanitizeGroqApiKey(raw: string): string {
+  return raw.replace(/[\s\u200B-\u200D\uFEFF\u200E\u200F]+/g, '').trim();
 }
 
 export function getStoredKeyScope(): KeyStorageScope {
   try {
-    if (typeof localStorage === 'undefined') return 'local';
-    return localStorage.getItem(KEY_SCOPE_STORAGE_NAME) === 'session' ? 'session' : 'local';
+    if (typeof localStorage !== 'undefined') {
+      const val = localStorage.getItem(KEY_STORAGE_SCOPE_KEY);
+      if (val === 'session') return 'session';
+    }
   } catch {
-    return 'local';
+    // ignore
   }
+  return 'local';
 }
 
 export function setStoredKeyScope(scope: KeyStorageScope): void {
   try {
-    if (typeof localStorage === 'undefined' || typeof sessionStorage === 'undefined') return;
-    localStorage.setItem(KEY_SCOPE_STORAGE_NAME, scope);
-
-    // Migrate any currently stored keys into the chosen storage scope cleanly
-    for (const provider of ['groq', 'xai'] as const) {
-      const storageKey = KEY_NAMES[provider];
-      const existing =
-        sessionStorage.getItem(storageKey) || localStorage.getItem(storageKey) || '';
-      localStorage.removeItem(storageKey);
-      sessionStorage.removeItem(storageKey);
-      if (existing) {
-        const target = scope === 'session' ? sessionStorage : localStorage;
-        target.setItem(storageKey, existing);
-      }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(KEY_STORAGE_SCOPE_KEY, scope);
     }
-  } catch {
-    // ignore private-mode storage restrictions
-  }
-}
-
-export function getProviderApiKey(provider: KeyProvider): string {
-  const storageKey = KEY_NAMES[provider];
-  try {
-    const fromSession =
-      typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(storageKey) : null;
-    if (fromSession) return sanitizeProviderApiKey(fromSession);
-
-    const fromLocal =
-      typeof localStorage !== 'undefined' ? localStorage.getItem(storageKey) : null;
-    if (fromLocal) return sanitizeProviderApiKey(fromLocal);
-
-    return '';
-  } catch {
-    return '';
-  }
-}
-
-export function saveProviderApiKey(
-  provider: KeyProvider,
-  rawKey: string,
-  scope: KeyStorageScope = getStoredKeyScope()
-): string {
-  const cleaned = sanitizeProviderApiKey(rawKey);
-  const storageKey = KEY_NAMES[provider];
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(storageKey);
-    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(storageKey);
-
-    if (cleaned) {
-      const target =
-        scope === 'session'
-          ? typeof sessionStorage !== 'undefined'
-            ? sessionStorage
-            : undefined
-          : typeof localStorage !== 'undefined'
-          ? localStorage
-          : undefined;
-      target?.setItem(storageKey, cleaned);
+    const currentVal = getGroqApiKey();
+    deleteGroqApiKey();
+    if (currentVal) {
+      saveGroqApiKey(currentVal, scope);
     }
-  } catch {
-    // ignore quota/private-mode errors
-  }
-  return cleaned;
-}
-
-export function deleteProviderApiKey(provider: KeyProvider): void {
-  const storageKey = KEY_NAMES[provider];
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.removeItem(storageKey);
-    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(storageKey);
   } catch {
     // ignore
   }
 }
 
-export function maskApiKey(key: string): string {
-  const trimmed = key.trim();
-  if (!trimmed) return '';
-  if (trimmed.length <= 10) return '••••••••';
-  return `${trimmed.slice(0, 4)}••••••••••••${trimmed.slice(-4)}`;
+export function getGroqApiKey(): string {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const sessionVal = sessionStorage.getItem(GROQ_API_KEY_STORAGE_KEY);
+      if (sessionVal) return sanitizeGroqApiKey(sessionVal);
+    }
+    if (typeof localStorage !== 'undefined') {
+      const localVal = localStorage.getItem(GROQ_API_KEY_STORAGE_KEY);
+      if (localVal) return sanitizeGroqApiKey(localVal);
+    }
+    return '';
+  } catch {
+    return '';
+  }
 }
 
-/**
- * Redacts any API-key-shaped tokens (gsk_*, xai-*, sk-*, Bearer tokens) from error/debug output
- * so keys are NEVER exposed in console logs or technical error details.
- */
-export function redactSecrets(input: string, knownKeys: string[] = []): string {
-  if (!input) return '';
-  let result = input;
-  for (const k of knownKeys) {
-    const trimmed = k.trim();
-    if (trimmed.length >= 6) {
-      result = result.split(trimmed).join('[REDACTED_KEY]');
+export function saveGroqApiKey(rawKey: string, scope?: KeyStorageScope): string {
+  const cleaned = sanitizeGroqApiKey(rawKey);
+  const targetScope = scope ?? getStoredKeyScope();
+
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(GROQ_API_KEY_STORAGE_KEY);
     }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(GROQ_API_KEY_STORAGE_KEY);
+    }
+
+    if (cleaned) {
+      if (targetScope === 'session' && typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem(GROQ_API_KEY_STORAGE_KEY, cleaned);
+      } else if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(GROQ_API_KEY_STORAGE_KEY, cleaned);
+      }
+    }
+  } catch {
+    // ignore storage errors in private mode
   }
-  result = result.replace(/\b(gsk_|xai-|sk-)[A-Za-z0-9_-]{8,}\b/g, '$1[REDACTED]');
-  result = result.replace(/Bearer\s+[A-Za-z0-9._-]{8,}/gi, 'Bearer [REDACTED]');
-  return result;
+  return cleaned;
+}
+
+export function deleteGroqApiKey(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(GROQ_API_KEY_STORAGE_KEY);
+    }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(GROQ_API_KEY_STORAGE_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function maskGroqApiKey(key: string): string {
+  const cleaned = sanitizeGroqApiKey(key);
+  if (!cleaned) return '';
+  if (cleaned.length <= 10) return '••••••••';
+  return `${cleaned.slice(0, 4)}••••••••••••${cleaned.slice(-4)}`;
+}
+
+/** Alias kept for UI callers */
+export const maskApiKey = maskGroqApiKey;
+
+/**
+ * Redact any API key patterns (gsk_..., Bearer tokens) from error messages, logs, or technical details.
+ */
+export function redactSecrets(input: string): string {
+  if (!input) return '';
+  let scrubbed = input
+    .replace(/\bgsk_[A-Za-z0-9_-]{8,}\b/g, 'gsk_[REDACTED]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]');
+
+  const activeGroq = getGroqApiKey();
+  if (activeGroq && activeGroq.length >= 8) {
+    scrubbed = scrubbed.split(activeGroq).join('[REDACTED_KEY]');
+  }
+  return scrubbed;
 }

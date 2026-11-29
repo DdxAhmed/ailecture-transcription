@@ -4,61 +4,33 @@ export type TranscriptFontSize = 'sm' | 'md' | 'lg' | 'xl';
 export type AppRoute = 'home' | 'transcribe' | 'history' | 'settings' | 'about';
 export type SettingsTab = 'keys' | 'transcription' | 'appearance' | 'data';
 
-export type TranscriptionProviderId = 'groq' | 'xai' | 'offline';
-/** Backwards-compatible alias */
-export type TranscriptionEngine = TranscriptionProviderId;
-
 export type GroqModelId = 'whisper-large-v3-turbo' | 'whisper-large-v3';
-export type XaiModelId = 'grok-voice-transcribe-2.0';
-
-export type WhisperModelId =
-  | 'onnx-community/whisper-tiny'
-  | 'onnx-community/whisper-base'
-  | 'onnx-community/whisper-small';
-
-export type CloudModelId = GroqModelId | XaiModelId;
 
 /**
- * Three explicit recording language modes:
- * - 'ar': Arabic speech
- * - 'en': English speech
- * - 'mixed': Arabic + English code-switching (omits forced language parameter)
+ * Supported recording language modes (independent of UI language):
+ * - 'mixed' (DEFAULT): Arabic + English Mixed code-switching. Omits `language` parameter
+ *   and applies a short neutral bilingual orthographic cue so Arabic stays in Arabic script
+ *   and English terms stay in Latin script without transliteration or translation.
+ * - 'ar': Explicitly sets `language: "ar"` for pure Arabic recordings.
+ * - 'en': Explicitly sets `language: "en"` for pure English recordings.
+ * - 'auto': Unprimed automatic language detection (omits both `language` and bilingual cue)
+ *   for recordings in other languages.
  */
-export type LectureLanguage = 'ar' | 'en' | 'mixed';
+export type LectureLanguage = 'mixed' | 'ar' | 'en' | 'auto';
 
 export type KeyStorageScope = 'local' | 'session';
 
 export type TranscriberStatus =
   | 'idle'
   | 'file-selected'
-  | 'downloading-model'
-  | 'loading-model'
   | 'decoding-audio'
   | 'transcribing'
   | 'done'
   | 'cancelled'
   | 'error';
 
-export type ExecutionBackend = 'webgpu' | 'wasm';
-
-export interface ModelOption {
-  id: WhisperModelId;
-  shortTag: string;
-  approxSizeMB: number;
-  approxSizeAr: string;
-  approxSizeEn: string;
-  expectedSpeedAr: string;
-  expectedSpeedEn: string;
-  nameAr: string;
-  nameEn: string;
-  descriptionAr: string;
-  descriptionEn: string;
-  poorForArabic?: boolean;
-}
-
-export interface CloudModelOption {
-  id: CloudModelId;
-  provider: 'groq' | 'xai';
+export interface GroqModelOption {
+  id: GroqModelId;
   labelAr: string;
   labelEn: string;
   costNoteAr: string;
@@ -77,10 +49,8 @@ export interface LanguageOption {
 
 export type TimelineStepKey =
   | 'file-ready'
-  | 'audio-decoded'
-  | 'model-downloaded'
-  | 'model-loaded'
-  | 'cloud-uploaded'
+  | 'audio-prepared'
+  | 'groq-uploaded'
   | 'transcribed';
 
 export interface CompletedStep {
@@ -97,25 +67,6 @@ export interface SelectedAudioInfo {
   durationSeconds: number | null;
 }
 
-export interface AudioProcessingOptions {
-  normalizeLoudness: boolean;
-  noiseReduction: boolean;
-}
-
-export interface TerminologyPreset {
-  id: string;
-  name: string;
-  terms: string;
-  createdAt: string;
-}
-
-export interface ModelDownloadProgress {
-  loadedBytes: number;
-  totalBytes: number;
-  percent: number;
-  speedBytesPerSec: number;
-}
-
 export type GroqChunkPhase =
   | 'pending'
   | 'uploading'
@@ -128,7 +79,7 @@ export interface GroqChunkState {
   index: number;
   startSec: number;
   endSec: number;
-  wavSizeBytes: number;
+  byteLength: number;
   phase: GroqChunkPhase;
   uploadPercent: number;
 }
@@ -157,14 +108,6 @@ export type SegmentQualityLevel =
   | 'low-confidence'
   | 'possible-silence';
 
-export interface WordTimestamp {
-  word: string;
-  startSec: number;
-  endSec: number;
-  confidence?: number;
-  speaker?: number;
-}
-
 export interface TranscriptSegment {
   id: string;
   startSec: number;
@@ -173,8 +116,6 @@ export interface TranscriptSegment {
   avgLogprob?: number;
   noSpeechProb?: number;
   compressionRatio?: number;
-  confidence?: number;
-  speaker?: number;
   quality?: SegmentQualityLevel;
 }
 
@@ -183,8 +124,26 @@ export interface QualityThresholds {
   lowLogprob: number;
   silenceProb: number;
   maxCompressionRatio: number;
-  reviewConfidence: number;
-  lowConfidence: number;
+}
+
+export interface TranscriptEvaluationMetrics {
+  wordErrorRate: number;
+  characterErrorRate: number;
+  arabicWordAccuracy: number;
+  englishTermAccuracy: number;
+  missingWordCount: number;
+  duplicatedWordCount: number;
+}
+
+export interface GroqModelComparisonRun {
+  id: string;
+  model: GroqModelId;
+  durationMs: number;
+  wordCount: number;
+  reviewSegmentCount: number;
+  transcript: string;
+  metrics?: TranscriptEvaluationMetrics;
+  error?: string;
 }
 
 export interface TranscriptSession {
@@ -197,24 +156,11 @@ export interface TranscriptSession {
   createdAt: string;
   updatedAt: string;
   status: 'completed' | 'cancelled';
-  engine: TranscriptionProviderId;
   modelUsed: string;
   audioLanguage: LectureLanguage;
-  terminologyUsed?: string;
   transcript: string;
   segments: TranscriptSegment[];
   wordCount: number;
-}
-
-export interface ProviderComparisonRun {
-  id: string;
-  provider: 'groq' | 'xai';
-  model: CloudModelId;
-  durationMs: number;
-  wordCount: number;
-  reviewSegmentCount: number;
-  transcript: string;
-  error?: string;
 }
 
 export interface UserPreferences {
@@ -223,26 +169,16 @@ export interface UserPreferences {
   transcriptFontSize: TranscriptFontSize;
   includeTimestamps: boolean;
   keyStorageScope: KeyStorageScope;
-  defaultEngine: TranscriptionProviderId;
   defaultGroqModel: GroqModelId;
-  defaultXaiModel: XaiModelId;
   defaultAudioLanguage: LectureLanguage;
-  defaultOfflineModel: WhisperModelId;
-  normalizeLoudness: boolean;
-  noiseReduction: boolean;
 }
 
 export type ErrorCode =
   | 'AUDIO_DECODE_FAILED'
   | 'OUT_OF_MEMORY'
-  | 'MODEL_DOWNLOAD_FAILED'
   | 'QUOTA_EXCEEDED'
-  | 'WEBGPU_CRASHED'
-  | 'WORKER_CRASHED'
   | 'BROWSER_NOT_SUPPORTED'
-  | 'OFFLINE_UNCACHED'
   | 'GROQ_MISSING_OR_INVALID_KEY'
-  | 'XAI_MISSING_OR_INVALID_KEY'
   | 'GROQ_RATE_LIMITED'
   | 'GROQ_FILE_TOO_LARGE'
   | 'GROQ_NETWORK_OFFLINE'
@@ -257,7 +193,6 @@ export interface MappedAppError {
   fix: string;
   technicalDetails: string;
   suggestOpenSettings?: boolean;
-  suggestOfflineFallback?: boolean;
 }
 
 export interface AudioWindow {
@@ -265,7 +200,7 @@ export interface AudioWindow {
   start: number;
   /** Sample index where encoded audio ends */
   end: number;
-  /** Authoritative non-overlapping start sample index in the lecture timeline */
+  /** Authoritative non-overlapping start sample index in the original lecture timeline */
   logicalStart: number;
 }
 
@@ -274,52 +209,3 @@ export interface ToastItem {
   message: string;
   tone: 'info' | 'success' | 'warning' | 'danger';
 }
-
-export type WorkerRequestMessage =
-  | { type: 'probe-backend' }
-  | { type: 'prepare-model'; modelId: WhisperModelId; forceWasm?: boolean }
-  | {
-      type: 'transcribe-chunk';
-      chunkId: number;
-      samples: Float32Array;
-      modelId: WhisperModelId;
-      language: LectureLanguage;
-    };
-
-export type WorkerResponseMessage =
-  | {
-      type: 'backend-info';
-      backend: ExecutionBackend;
-      fellBackFromWebGpu?: boolean;
-      fallbackReason?: string;
-    }
-  | {
-      type: 'model-downloading';
-      loadedBytes: number;
-      totalBytes: number;
-      percent: number;
-      speedBytesPerSec: number;
-    }
-  | {
-      type: 'model-loading';
-      modelId: WhisperModelId;
-    }
-  | {
-      type: 'model-ready';
-      modelId: WhisperModelId;
-      backend: ExecutionBackend;
-      hadNetworkDownload: boolean;
-    }
-  | {
-      type: 'chunk-complete';
-      chunkId: number;
-      text: string;
-      backend: ExecutionBackend;
-    }
-  | {
-      type: 'worker-error';
-      stage: 'load' | 'transcribe';
-      rawName: string;
-      rawMessage: string;
-      rawStack?: string;
-    };

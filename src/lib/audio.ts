@@ -1,17 +1,38 @@
-import type { AudioProcessingOptions, AudioWindow } from '../types';
+import type { AudioWindow } from '../types';
 
 export const TARGET_SAMPLE_RATE = 16000;
 
-// Offline Whisper windows (~30 seconds)
-export const OFFLINE_WINDOW_MAX_SECONDS = 30;
-export const OFFLINE_WINDOW_MIN_SEARCH_SECONDS = 25;
+/**
+ * Groq Whisper file & chunking constants:
+ * - Groq natively decodes flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav, webm up to 25 MB.
+ * - Recordings <= 18 MiB and <= 10 minutes in a Groq-native format are sent directly without
+ *   client-side re-encoding so original acoustic fidelity is preserved 100%.
+ * - Longer or larger recordings are decoded cleanly to 16 kHz mono PCM (without gain distortion)
+ *   and split at natural speech pauses (~4-minute windows = ~7.32 MiB WAV) with a 1.5s overlap.
+ */
+export const DIRECT_UPLOAD_MAX_BYTES = 18 * 1024 * 1024;
+export const DIRECT_UPLOAD_MAX_SECONDS = 600;
 
-// Cloud provider windows (~4 minutes = ~7.32 MiB WAV, fast upload + low failure blast radius)
 export const GROQ_WINDOW_MAX_SECONDS = 240;
-export const GROQ_WINDOW_MIN_SEARCH_SECONDS = 215;
-
-// Small 1.5-second lead-in overlap between adjacent chunks to prevent boundary word clipping
+export const GROQ_WINDOW_MIN_SEARCH_SECONDS = 210;
 export const CHUNK_OVERLAP_SECONDS = 1.5;
+
+export const GROQ_NATIVE_EXTENSIONS = [
+  'flac',
+  'mp3',
+  'mp4',
+  'mpeg',
+  'mpga',
+  'm4a',
+  'ogg',
+  'wav',
+  'webm',
+] as const;
+
+export const SUPPORTED_AUDIO_EXTENSIONS = [
+  ...GROQ_NATIVE_EXTENSIONS,
+  'aac',
+] as const;
 
 export class AudioProcessError extends Error {
   public readonly kind: 'DECODE_FAILED' | 'OUT_OF_MEMORY' | 'BROWSER_NOT_SUPPORTED';
@@ -35,6 +56,30 @@ type WebkitWindow = Window &
     webkitAudioContext?: typeof AudioContext;
     webkitOfflineAudioContext?: typeof OfflineAudioContext;
   };
+
+/**
+ * Check whether an uploaded file can be sent directly to Groq in a single request
+ * without any client-side decoding or WAV conversion.
+ */
+export function canSendAudioFileDirectlyToGroq(
+  file: Pick<File, 'name' | 'size' | 'type'>,
+  durationSeconds: number | null
+): boolean {
+  if (!file || file.size <= 0 || file.size > DIRECT_UPLOAD_MAX_BYTES) {
+    return false;
+  }
+  if (
+    durationSeconds === null ||
+    !Number.isFinite(durationSeconds) ||
+    durationSeconds <= 0 ||
+    durationSeconds > DIRECT_UPLOAD_MAX_SECONDS
+  ) {
+    return false;
+  }
+  const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);
+  if (!extMatch) return false;
+  return (GROQ_NATIVE_EXTENSIONS as readonly string[]).includes(extMatch[1]);
+}
 
 export function probeAudioDurationSeconds(file: File): Promise<number | null> {
   return new Promise((resolve) => {
@@ -135,93 +180,7 @@ export function resampleLinearMono(
   return out;
 }
 
-/**
- * Optional browser-native audio conditioning:
- * 1. Gentle first-order high-pass filter (~85 Hz) + low-pass (~7600 Hz) when noiseReduction is enabled,
- *    removing AC hum, mic handling thumps, and ultrasonic hiss without damaging speech formants.
- * 2. Loudness normalization toward ~-16 LUFS equivalent speech RMS (~0.14) with soft knee limiting
- *    so distant lecture hall mics become clear without clipping.
- */
-export function preprocessAudioSamples(
-  input: Float32Array,
-  sampleRate: number = TARGET_SAMPLE_RATE,
-  options: AudioProcessingOptions = { normalizeLoudness: true, noiseReduction: false }
-): Float32Array {
-  if (!input || input.length === 0) return input;
-  if (!options.normalizeLoudness && !options.noiseReduction) return input;
-
-  const out = new Float32Array(input.length);
-
-  // Step 1: Optional gentle 85 Hz high-pass rumble removal (RC filter)
-  if (options.noiseReduction) {
-    const dt = 1 / sampleRate;
-    const rcHigh = 1 / (2 * Math.PI * 85);
-    const alphaHigh = rcHigh / (rcHigh + dt);
-
-    let prevIn = input[0];
-    let prevOut = input[0];
-    out[0] = prevOut;
-    for (let i = 1; i < input.length; i++) {
-      const x = input[i];
-      const y = alphaHigh * (prevOut + x - prevIn);
-      prevIn = x;
-      prevOut = y;
-      out[i] = y;
-    }
-  } else {
-    out.set(input);
-  }
-
-  // Step 2: Optional active-speech RMS normalization (~-16 LUFS target, capped at +15 dB max gain)
-  if (options.normalizeLoudness) {
-    const frameSize = Math.max(1, Math.floor(sampleRate * 0.1));
-    let activeEnergySum = 0;
-    let activeSamples = 0;
-
-    for (let start = 0; start < out.length; start += frameSize) {
-      const end = Math.min(out.length, start + frameSize);
-      let sumSq = 0;
-      for (let j = start; j < end; j++) {
-        sumSq += out[j] * out[j];
-      }
-      const frameRms = Math.sqrt(sumSq / (end - start));
-      // Measure only non-silent speech frames so long silent pauses don't over-amplify hiss
-      if (frameRms > 0.004) {
-        activeEnergySum += sumSq;
-        activeSamples += end - start;
-      }
-    }
-
-    if (activeSamples > 0) {
-      const activeRms = Math.sqrt(activeEnergySum / activeSamples);
-      const targetRms = 0.14; // ~ -17 dBFS / -16 LUFS mono speech target
-      const rawGain = targetRms / Math.max(0.001, activeRms);
-      // Cap gain between 0.5x (-6 dB) and 5.6x (+15 dB) to avoid amplifying dead-air noise
-      const gain = Math.max(0.5, Math.min(5.6, rawGain));
-
-      if (Math.abs(gain - 1) > 0.05) {
-        for (let i = 0; i < out.length; i++) {
-          const scaled = out[i] * gain;
-          // Soft-knee limiter above 0.92 to prevent harsh digital clipping
-          if (scaled > 0.92) {
-            out[i] = 0.92 + 0.08 * Math.tanh((scaled - 0.92) / 0.08);
-          } else if (scaled < -0.92) {
-            out[i] = -0.92 + 0.08 * Math.tanh((scaled + 0.92) / 0.08);
-          } else {
-            out[i] = scaled;
-          }
-        }
-      }
-    }
-  }
-
-  return out;
-}
-
-export async function decodeAudioTo16kHzMono(
-  file: File,
-  processingOptions?: AudioProcessingOptions
-): Promise<Float32Array> {
+export async function decodeAudioTo16kHzMono(file: File): Promise<Float32Array> {
   if (!file || file.size === 0) {
     throw new AudioProcessError('DECODE_FAILED', 'Selected file is empty (0 bytes).');
   }
@@ -281,30 +240,29 @@ export async function decodeAudioTo16kHzMono(
     throw new AudioProcessError('DECODE_FAILED', 'Audio decoded to 0 samples.');
   }
 
-  let mono16k: Float32Array;
   try {
     if (decodedBuffer.sampleRate === TARGET_SAMPLE_RATE) {
-      mono16k = mixBufferToMono(decodedBuffer);
-    } else {
-      const targetLength = Math.max(1, Math.round(decodedBuffer.duration * TARGET_SAMPLE_RATE));
-      const OfflineCtx = win.OfflineAudioContext || win.webkitOfflineAudioContext;
+      return mixBufferToMono(decodedBuffer);
+    }
 
-      if (OfflineCtx) {
-        try {
-          const offline = new OfflineCtx(1, targetLength, TARGET_SAMPLE_RATE);
-          const source = offline.createBufferSource();
-          source.buffer = decodedBuffer;
-          source.connect(offline.destination);
-          source.start(0);
-          const rendered = await offline.startRendering();
-          mono16k = new Float32Array(rendered.getChannelData(0));
-        } catch {
-          mono16k = resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
-        }
-      } else {
-        mono16k = resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
+    const targetLength = Math.max(1, Math.round(decodedBuffer.duration * TARGET_SAMPLE_RATE));
+    const OfflineCtx = win.OfflineAudioContext || win.webkitOfflineAudioContext;
+
+    if (OfflineCtx) {
+      try {
+        const offline = new OfflineCtx(1, targetLength, TARGET_SAMPLE_RATE);
+        const source = offline.createBufferSource();
+        source.buffer = decodedBuffer;
+        source.connect(offline.destination);
+        source.start(0);
+        const rendered = await offline.startRendering();
+        return new Float32Array(rendered.getChannelData(0));
+      } catch {
+        return resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
       }
     }
+
+    return resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
   } catch (err) {
     throw new AudioProcessError(
       'OUT_OF_MEMORY',
@@ -312,24 +270,20 @@ export async function decodeAudioTo16kHzMono(
       err
     );
   }
-
-  return processingOptions
-    ? preprocessAudioSamples(mono16k, TARGET_SAMPLE_RATE, processingOptions)
-    : mono16k;
 }
 
 /**
  * VAD-aware speech-boundary chunker with configurable overlap lead-in.
- * Searches for the quietest speech pause near the end of each window and includes a small
- * `overlapSeconds` lead-in on chunks > 0 so words at boundaries are never clipped,
- * while tracking `logicalStart` for accurate non-overlapping timeline offsets.
+ * Searches for the quietest 50ms speech pause near the end of each ~4-minute window
+ * and includes a 1.5s lead-in overlap on chunks > 0 so boundary words are never cut off,
+ * while tracking `logicalStart` to preserve exact original recording timestamps.
  */
 export function splitAudioIntoWindows(
   samples: Float32Array,
   sampleRate: number = TARGET_SAMPLE_RATE,
-  maxSeconds: number = OFFLINE_WINDOW_MAX_SECONDS,
-  minSearchSeconds: number = OFFLINE_WINDOW_MIN_SEARCH_SECONDS,
-  overlapSeconds: number = 0
+  maxSeconds: number = GROQ_WINDOW_MAX_SECONDS,
+  minSearchSeconds: number = GROQ_WINDOW_MIN_SEARCH_SECONDS,
+  overlapSeconds: number = CHUNK_OVERLAP_SECONDS
 ): AudioWindow[] {
   const totalSamples = samples.length;
   if (totalSamples === 0) return [];
@@ -337,7 +291,7 @@ export function splitAudioIntoWindows(
   const maxSamples = maxSeconds * sampleRate;
   const minSearchSamples = Math.min(maxSamples, Math.max(0, minSearchSeconds * sampleRate));
   const overlapSamples = Math.max(0, Math.floor(overlapSeconds * sampleRate));
-  const frameSamples = Math.floor(0.05 * sampleRate); // 50ms VAD energy frame
+  const frameSamples = Math.floor(0.05 * sampleRate); // 50ms energy frame
 
   const windows: AudioWindow[] = [];
   let logicalCursor = 0;
@@ -444,8 +398,6 @@ export function isSilentChunk(chunk: Float32Array): boolean {
   const rms = Math.sqrt(sumSq / chunk.length);
   return peak < 0.0035 && rms < 0.0006;
 }
-
-export const SUPPORTED_AUDIO_EXTENSIONS = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac', 'mp4', 'webm'] as const;
 
 export function detectFileFormatLabel(file: Pick<File, 'name' | 'type'>): string {
   const extMatch = file.name.toLowerCase().match(/\.([a-z0-9]+)$/);

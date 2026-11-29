@@ -1,7 +1,7 @@
 /**
  * Bidirectional (Arabic RTL + English LTR) text rendering and paragraph formatting utilities.
- * Ensures mixed Arabic/English lecture sentences keep English technical terms readable in LTR
- * without flipping parentheses, hyphens, version numbers, or surrounding Arabic flow.
+ * Ensures mixed Arabic/English lecture sentences keep English technical terms, abbreviations,
+ * numbers with Latin units, and formulas readable in LTR without reversing inside Arabic flow.
  */
 
 export interface BidiRun {
@@ -13,17 +13,21 @@ const ARABIC_CHAR_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uF
 const LATIN_CHAR_RE = /[A-Za-z]/g;
 
 /**
- * Matches contiguous English / technical phrases (e.g., "Machine Learning", "Supervised Learning",
- * "TCP/IP", "O(n log n)", "C++", "GPT-4o", "React 19") so they can be isolated with <bdi dir="ltr">.
+ * Matches contiguous English phrases, technical abbreviations, numbers with Latin units,
+ * and formulas (e.g., "Machine Learning", "3D", "5G", "100mg/dL", "pH 7.4", "O(n log n)",
+ * "C++", ".NET", "COVID-19", "H2O") so they are isolated cleanly inside <bdi dir="ltr">.
  */
-const LATIN_PHRASE_RE =
-  /[A-Za-z][A-Za-z0-9_+#.%/:&-]*(\s*\([A-Za-z0-9_+#.%/:&,\s-]+\))?(?:(?:\s+|[-/])[A-Za-z0-9][A-Za-z0-9_+#.%/:&-]*(\s*\([A-Za-z0-9_+#.%/:&,\s-]+\))?)*/g;
+const LATIN_TOKEN =
+  '(?:\\.[A-Za-z][A-Za-z0-9_+#.%/:&=-]*|[0-9]+[A-Za-z][A-Za-z0-9_+#.%/:&=-]*|[A-Za-z][A-Za-z0-9_+#.%/:&^=-]*)';
+const PAREN_EXPR = '(?:\\s*\\([A-Za-z0-9_+#.%/:&,^=\\s+-]+\\))?';
+const CONTINUATION_TOKEN =
+  '(?:[A-Za-z0-9][A-Za-z0-9_+#.%/:&^=-]*|\\.[A-Za-z0-9]+)';
 
-/**
- * Determine base reading direction of a paragraph or segment.
- * Mixed Arabic-dominant sentences ("النهارده هنتكلم عن Machine Learning...") resolve to 'rtl'
- * while pure/dominant English sentences resolve to 'ltr'.
- */
+const LATIN_PHRASE_RE = new RegExp(
+  `${LATIN_TOKEN}${PAREN_EXPR}(?:(?:\\s+(?:=\\s*)?|[-/+^])${CONTINUATION_TOKEN}${PAREN_EXPR})*`,
+  'g'
+);
+
 export function detectTextDirection(text: string): 'rtl' | 'ltr' {
   const arabicMatches = text.match(ARABIC_CHAR_RE);
   const latinMatches = text.match(LATIN_CHAR_RE);
@@ -34,8 +38,6 @@ export function detectTextDirection(text: string): 'rtl' | 'ltr' {
   if (latinCount === 0 && arabicCount > 0) return 'rtl';
   if (arabicCount === 0 && latinCount === 0) return 'rtl';
 
-  // In mixed lectures, Arabic connectors often frame longer English technical names;
-  // if Arabic makes up >= 22% of strong characters (or starts with Arabic), base direction is RTL.
   const trimmed = text.trim();
   const startsWithArabic = /^[\u0600-\u06FF]/.test(trimmed);
   const ratio = arabicCount / (arabicCount + latinCount);
@@ -44,13 +46,12 @@ export function detectTextDirection(text: string): 'rtl' | 'ltr' {
 
 /**
  * Split a mixed-language string into directional runs so English/technical runs
- * are wrapped inside <bdi dir="ltr"> without breaking RTL sentence order.
+ * are wrapped inside <bdi dir="ltr"> without breaking RTL sentence order or trailing punctuation.
  */
 export function segmentBidiRuns(text: string): BidiRun[] {
   if (!text) return [];
   const baseDir = detectTextDirection(text);
 
-  // If the entire paragraph is LTR English with no Arabic, no per-phrase isolation needed
   if (baseDir === 'ltr' && !ARABIC_CHAR_RE.test(text)) {
     return [{ text, dir: 'ltr' }];
   }
@@ -62,10 +63,9 @@ export function segmentBidiRuns(text: string): BidiRun[] {
   let match: RegExpExecArray | null;
   while ((match = LATIN_PHRASE_RE.exec(text)) !== null) {
     const start = match.index;
-    // Do not swallow sentence-ending punctuation (. : , ; ! ?) into the LTR run,
-    // so Arabic sentence punctuation stays anchored at the visual end of the RTL sentence.
-    let matchedText = match[0].replace(/[.:,;!?]+$/, '');
-    if (!matchedText) continue;
+    // Keep sentence-ending punctuation (. : , ; ! ? ، ؛ ؟) outside <bdi dir="ltr">
+    const matchedText = match[0].replace(/[.:,;!?،؛؟]+$/, '').trimEnd();
+    if (!matchedText || !/[A-Za-z]/.test(matchedText)) continue;
 
     if (start > lastIndex) {
       runs.push({ text: text.slice(lastIndex, start), dir: 'neutral' });
@@ -81,11 +81,6 @@ export function segmentBidiRuns(text: string): BidiRun[] {
   return runs;
 }
 
-/**
- * Split a raw transcript into clean readable paragraphs without dropping any spoken words.
- * Respects manual double-newline paragraphs; if text is a long single block, gently breaks
- * after natural sentence boundaries every ~420 characters for reading comfort.
- */
 export function splitIntoReadableParagraphs(transcript: string): string[] {
   const normalized = transcript.replace(/\r\n/g, '\n').trim();
   if (!normalized) return [];
@@ -103,7 +98,6 @@ export function splitIntoReadableParagraphs(transcript: string): string[] {
       continue;
     }
 
-    // Gently split very long unformatted lecture blocks at sentence punctuation (. ! ؟ ?)
     const sentences = para.match(/[^.!؟?]+[.!؟?]+(?:\s+|$)|[^.!؟?]+$/g);
     if (!sentences || sentences.length <= 1) {
       result.push(para);

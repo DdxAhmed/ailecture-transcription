@@ -1,55 +1,82 @@
-import type { LectureLanguage, TranscriptSession } from '../types';
+import type { LectureLanguage, TranscriptSegment, TranscriptSession } from '../types';
 
-export const HISTORY_STORAGE_KEY = 'tafreegh_sessions_history_v1';
-const MAX_SAVED_SESSIONS = 80;
+export const HISTORY_STORAGE_KEY = 'tafreegh_sessions_v1';
+const MAX_SAVED_SESSIONS = 40;
 
-function normalizeSessionLanguage(raw: unknown): LectureLanguage {
-  if (raw === 'en') return 'en';
-  if (raw === 'mixed' || raw === 'auto') return 'mixed';
-  return 'ar';
+export interface HistoryLoadResult {
+  sessions: TranscriptSession[];
+  error: boolean;
 }
 
-function sanitizeStoredSession(item: Record<string, unknown>): TranscriptSession | null {
-  if (typeof item.id !== 'string' || typeof item.transcript !== 'string') return null;
-  const createdAt = typeof item.createdAt === 'string' ? item.createdAt : new Date().toISOString();
-  const updatedAt = typeof item.updatedAt === 'string' ? item.updatedAt : createdAt;
+function normalizeStoredLanguage(raw: unknown): LectureLanguage {
+  if (raw === 'ar') return 'ar';
+  if (raw === 'en') return 'en';
+  if (raw === 'auto') return 'auto';
+  return 'mixed';
+}
+
+function sanitizeStoredSession(raw: Record<string, unknown>): TranscriptSession | null {
+  if (typeof raw.id !== 'string' || typeof raw.transcript !== 'string') {
+    return null;
+  }
+
+  const segments: TranscriptSegment[] = Array.isArray(raw.segments)
+    ? raw.segments
+        .filter(
+          (seg): seg is Record<string, unknown> =>
+            Boolean(seg) &&
+            typeof seg === 'object' &&
+            typeof (seg as Record<string, unknown>).startSec === 'number' &&
+            typeof (seg as Record<string, unknown>).endSec === 'number' &&
+            typeof (seg as Record<string, unknown>).text === 'string'
+        )
+        .map((seg, idx) => ({
+          id: typeof seg.id === 'string' ? seg.id : `seg_${idx}`,
+          startSec: Number(seg.startSec),
+          endSec: Number(seg.endSec),
+          text: String(seg.text),
+          avgLogprob: typeof seg.avgLogprob === 'number' ? seg.avgLogprob : undefined,
+          noSpeechProb: typeof seg.noSpeechProb === 'number' ? seg.noSpeechProb : undefined,
+          compressionRatio:
+            typeof seg.compressionRatio === 'number' ? seg.compressionRatio : undefined,
+          quality:
+            seg.quality === 'needs-review' ||
+            seg.quality === 'low-confidence' ||
+            seg.quality === 'possible-silence' ||
+            seg.quality === 'good'
+              ? seg.quality
+              : undefined,
+        }))
+    : [];
 
   return {
-    id: item.id,
-    title: typeof item.title === 'string' && item.title.trim() ? item.title : 'Lecture',
-    fileName: typeof item.fileName === 'string' ? item.fileName : 'audio',
-    fileFormat: typeof item.fileFormat === 'string' ? item.fileFormat : 'AUDIO',
-    fileSizeBytes: typeof item.fileSizeBytes === 'number' ? item.fileSizeBytes : 0,
-    durationSeconds: typeof item.durationSeconds === 'number' ? item.durationSeconds : null,
-    createdAt,
-    updatedAt,
-    status: item.status === 'cancelled' ? 'cancelled' : 'completed',
-    engine:
-      item.engine === 'offline' || item.engine === 'xai' ? item.engine : 'groq',
-    modelUsed: typeof item.modelUsed === 'string' ? item.modelUsed : 'whisper-large-v3-turbo',
-    audioLanguage: normalizeSessionLanguage(item.audioLanguage),
-    terminologyUsed:
-      typeof item.terminologyUsed === 'string' ? item.terminologyUsed : undefined,
-    transcript: item.transcript,
-    segments: Array.isArray(item.segments) ? (item.segments as TranscriptSession['segments']) : [],
-    wordCount:
-      typeof item.wordCount === 'number'
-        ? item.wordCount
-        : item.transcript.trim()
-        ? item.transcript.trim().split(/\s+/).length
-        : 0,
+    id: raw.id,
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : 'محاضرة بدون عنوان',
+    fileName: typeof raw.fileName === 'string' ? raw.fileName : 'audio',
+    fileFormat: typeof raw.fileFormat === 'string' ? raw.fileFormat : 'AUDIO',
+    fileSizeBytes: typeof raw.fileSizeBytes === 'number' ? raw.fileSizeBytes : 0,
+    durationSeconds: typeof raw.durationSeconds === 'number' ? raw.durationSeconds : null,
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString(),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+    status: raw.status === 'cancelled' ? 'cancelled' : 'completed',
+    modelUsed: typeof raw.modelUsed === 'string' ? raw.modelUsed : 'whisper-large-v3-turbo',
+    audioLanguage: normalizeStoredLanguage(raw.audioLanguage),
+    transcript: raw.transcript,
+    segments,
+    wordCount: typeof raw.wordCount === 'number' ? raw.wordCount : 0,
   };
 }
 
-export function loadTranscriptHistory(): { sessions: TranscriptSession[]; error: boolean } {
+export function loadTranscriptHistory(): HistoryLoadResult {
   try {
     if (typeof localStorage === 'undefined') {
       return { sessions: [], error: false };
     }
     const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
     if (!raw) return { sessions: [], error: false };
+
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return { sessions: [], error: false };
+    if (!Array.isArray(parsed)) return { sessions: [], error: true };
 
     const valid: TranscriptSession[] = [];
     for (const item of parsed) {
@@ -58,17 +85,8 @@ export function loadTranscriptHistory(): { sessions: TranscriptSession[]; error:
         if (clean) valid.push(clean);
       }
     }
-
-    return {
-      sessions: valid.sort(
-        (a, b) =>
-          new Date(b.updatedAt || b.createdAt).getTime() -
-          new Date(a.updatedAt || a.createdAt).getTime()
-      ),
-      error: false,
-    };
-  } catch (err) {
-    console.error('[Tafreegh History] Failed to load history:', err);
+    return { sessions: valid, error: false };
+  } catch {
     return { sessions: [], error: true };
   }
 }
@@ -79,8 +97,7 @@ export function saveTranscriptHistory(sessions: TranscriptSession[]): boolean {
     const trimmed = sessions.slice(0, MAX_SAVED_SESSIONS);
     localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(trimmed));
     return true;
-  } catch (err) {
-    console.error('[Tafreegh History] Failed to persist history:', err);
+  } catch {
     return false;
   }
 }
@@ -100,11 +117,11 @@ export function renameTranscriptSession(
   sessionId: string,
   newTitle: string
 ): TranscriptSession[] {
-  const trimmed = newTitle.trim();
-  if (!trimmed) return existing;
+  const cleanTitle = newTitle.trim();
+  if (!cleanTitle) return existing;
   const next = existing.map((s) =>
     s.id === sessionId
-      ? { ...s, title: trimmed, updatedAt: new Date().toISOString() }
+      ? { ...s, title: cleanTitle, updatedAt: new Date().toISOString() }
       : s
   );
   saveTranscriptHistory(next);
@@ -121,19 +138,10 @@ export function deleteTranscriptSession(
 }
 
 export function clearAllTranscriptHistory(): TranscriptSession[] {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(HISTORY_STORAGE_KEY);
-    }
-  } catch {
-    // ignore
-  }
+  saveTranscriptHistory([]);
   return [];
 }
 
-/**
- * Build a portable JSON backup string (contains ONLY local transcript history — NEVER API keys).
- */
 export function buildHistoryBackupJson(sessions: TranscriptSession[]): string {
   return JSON.stringify(
     {
@@ -147,9 +155,6 @@ export function buildHistoryBackupJson(sessions: TranscriptSession[]): string {
   );
 }
 
-/**
- * Validate and merge an imported JSON backup into existing sessions without losing data.
- */
 export function importHistoryBackupJson(
   rawJson: string,
   existing: TranscriptSession[]

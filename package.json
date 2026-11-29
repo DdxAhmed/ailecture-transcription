@@ -1,8 +1,8 @@
 {
   "name": "tafreegh-pwa",
   "private": true,
-  "version": "1.0.0",
-  "description": "تفريغ — تطبيق ويب تقدمي لتفريغ المحاضرات الصوتية بالعربية محلياً داخل المتصفح",
+  "version": "1.1.0",
+  "description": "تفريغ — منصة تفريغ المحاضرات الصوتية المختلطة (العربية والإنجليزية) مباشرة من المتصفح عبر Groq",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,7 +11,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@huggingface/transformers": "3.8.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

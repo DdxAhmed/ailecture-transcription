@@ -1,42 +1,25 @@
-import { MODEL_OPTIONS } from '../hooks/useTranscriber';
 import { interpolate, type Translations } from '../i18n/translations';
-import {
-  formatBytes,
-  formatDurationClock,
-  formatMegabytesPair,
-  formatSpeed,
-} from '../lib/format';
-import { XAI_DEFAULT_MODEL } from '../lib/providers';
+import { formatBytes, formatDurationClock } from '../lib/format';
 import type {
   CompletedStep,
-  ExecutionBackend,
   GroqChunkPhase,
   GroqChunkState,
   GroqModelId,
-  ModelDownloadProgress,
   RateLimitCountdown,
   SelectedAudioInfo,
   TranscriberStatus,
-  TranscriptionProviderId,
   TranscriptionProgress,
   UiLanguage,
-  WhisperModelId,
 } from '../types';
 import { ProgressBar } from './ProgressBar';
 
 interface StatusPanelProps {
   t: Translations;
   uiLanguage: UiLanguage;
-  engine: TranscriptionProviderId;
   groqModel: GroqModelId;
   status: TranscriberStatus;
   isStalled: boolean;
   selectedAudio: SelectedAudioInfo | null;
-  modelId: WhisperModelId;
-  backend: ExecutionBackend | null;
-  webgpuFallbackNotice: boolean;
-  onDismissWebgpuNotice: () => void;
-  downloadProgress: ModelDownloadProgress;
   groqChunks: GroqChunkState[];
   rateLimitCountdown: RateLimitCountdown | null;
   onRetryRateLimitNow: () => void;
@@ -53,16 +36,10 @@ const WAVE_BAR_HEIGHTS = [32, 58, 86, 44, 96, 64, 40, 78, 92, 52, 68, 36, 84, 60
 export function StatusPanel({
   t,
   uiLanguage,
-  engine,
   groqModel,
   status,
   isStalled,
   selectedAudio,
-  modelId,
-  backend,
-  webgpuFallbackNotice,
-  onDismissWebgpuNotice,
-  downloadProgress,
   groqChunks,
   rateLimitCountdown,
   onRetryRateLimitNow,
@@ -73,12 +50,7 @@ export function StatusPanel({
   onResume,
   onStartOver,
 }: StatusPanelProps) {
-  const modelMeta = MODEL_OPTIONS.find((m) => m.id === modelId) ?? MODEL_OPTIONS[0];
-  const isBusy =
-    status === 'decoding-audio' ||
-    status === 'downloading-model' ||
-    status === 'loading-model' ||
-    status === 'transcribing';
+  const isBusy = status === 'decoding-audio' || status === 'transcribing';
 
   const statusMeta: Record<
     TranscriberStatus,
@@ -87,8 +59,6 @@ export function StatusPanel({
     idle: { label: t.processing.statusIdle, tone: 'neutral' },
     'file-selected': { label: t.processing.statusFileSelected, tone: 'neutral' },
     'decoding-audio': { label: t.processing.statusDecoding, tone: 'active' },
-    'downloading-model': { label: t.processing.statusDownloading, tone: 'active' },
-    'loading-model': { label: t.processing.statusLoading, tone: 'active' },
     transcribing: { label: t.processing.statusTranscribing, tone: 'active' },
     done: { label: t.processing.statusDone, tone: 'success' },
     cancelled: { label: t.processing.statusCancelled, tone: 'warning' },
@@ -96,7 +66,6 @@ export function StatusPanel({
   };
 
   const badge = statusMeta[status];
-  const speedText = formatSpeed(downloadProgress.speedBytesPerSec, uiLanguage);
 
   const chunkPhaseText = (phase: GroqChunkPhase, pct: number) => {
     switch (phase) {
@@ -115,24 +84,6 @@ export function StatusPanel({
     }
   };
 
-  const activeModelDisplay =
-    engine === 'groq'
-      ? groqModel
-      : engine === 'xai'
-      ? XAI_DEFAULT_MODEL
-      : modelMeta.shortTag;
-
-  const backendDisplay =
-    engine === 'groq'
-      ? t.processing.backendGroq
-      : engine === 'xai'
-      ? t.processing.backendXai
-      : backend === 'webgpu'
-      ? t.processing.backendWebGpu
-      : backend === 'wasm'
-      ? t.processing.backendWasm
-      : t.processing.backendChecking;
-
   return (
     <section
       className="surface-card processing-card"
@@ -148,10 +99,10 @@ export function StatusPanel({
 
         <div className="runtime-chips">
           <span className="runtime-chip">
-            {t.processing.modelChip}: <bdi dir="ltr">{activeModelDisplay}</bdi>
+            {t.processing.providerChip}: <bdi dir="ltr">{t.processing.providerGroq}</bdi>
           </span>
           <span className="runtime-chip">
-            {t.processing.backendChip}: {backendDisplay}
+            {t.processing.modelChip}: <bdi dir="ltr">{groqModel}</bdi>
           </span>
         </div>
       </div>
@@ -195,52 +146,11 @@ export function StatusPanel({
         </div>
       )}
 
-      {engine === 'offline' && webgpuFallbackNotice && (
-        <div className="fallback-notice" role="status">
-          <p>{t.processing.webgpuFallbackNotice}</p>
-          <button type="button" className="btn-link-dismiss" onClick={onDismissWebgpuNotice}>
-            {t.processing.dismiss}
-          </button>
-        </div>
-      )}
-
       <div className="status-body">
         {status === 'decoding-audio' && (
           <div className="status-stack">
             <ProgressBar indeterminate label={t.processing.decodingTitle} />
-            <p className="status-subnote">
-              {engine === 'offline'
-                ? t.processing.decodingOfflineNote
-                : t.processing.decodingCloudNote}
-            </p>
-          </div>
-        )}
-
-        {status === 'downloading-model' && (
-          <div className="status-stack">
-            <ProgressBar
-              percent={downloadProgress.percent}
-              indeterminate={downloadProgress.totalBytes <= 0}
-              label={t.processing.downloadingTitle}
-              startMeta={formatMegabytesPair(
-                downloadProgress.loadedBytes,
-                downloadProgress.totalBytes,
-                uiLanguage
-              )}
-              endMeta={
-                speedText
-                  ? `${t.processing.speed}: ${speedText}`
-                  : t.processing.calculating
-              }
-            />
-            <p className="status-subnote">{t.processing.downloadingOnceNote}</p>
-          </div>
-        )}
-
-        {status === 'loading-model' && (
-          <div className="status-stack">
-            <ProgressBar indeterminate label={t.processing.loadingTitle} />
-            <p className="status-subnote">{t.processing.loadingNote}</p>
+            <p className="status-subnote">{t.processing.decodingNote}</p>
           </div>
         )}
 
@@ -249,15 +159,10 @@ export function StatusPanel({
             <ProgressBar
               percent={transcriptionProgress.percent}
               indeterminate={!transcriptionProgress.hasExactProgress}
-              label={interpolate(
-                engine === 'offline'
-                  ? t.processing.transcribingOfflineChunk
-                  : t.processing.transcribingCloudChunk,
-                {
-                  current: transcriptionProgress.currentChunk,
-                  total: transcriptionProgress.totalChunks,
-                }
-              )}
+              label={interpolate(t.processing.transcribingChunk, {
+                current: transcriptionProgress.currentChunk,
+                total: transcriptionProgress.totalChunks,
+              })}
               startMeta={`${t.processing.elapsed}: ${formatDurationClock(
                 transcriptionProgress.elapsedSeconds
               )}`}
@@ -290,7 +195,7 @@ export function StatusPanel({
               </div>
             )}
 
-            {engine !== 'offline' && groqChunks.length > 0 && (
+            {groqChunks.length > 0 && (
               <ul className="groq-chunks-list">
                 {groqChunks.map((chunk) => (
                   <li key={chunk.index} className={`groq-chunk-row phase-${chunk.phase}`}>
@@ -301,7 +206,7 @@ export function StatusPanel({
                       </strong>
                       <span dir="ltr">
                         ({formatDurationClock(chunk.startSec)} – {formatDurationClock(chunk.endSec)} ·{' '}
-                        {formatBytes(chunk.wavSizeBytes, uiLanguage)})
+                        {formatBytes(chunk.byteLength, uiLanguage)})
                       </span>
                     </div>
                     <span className={`groq-chunk-status phase-${chunk.phase}`}>
