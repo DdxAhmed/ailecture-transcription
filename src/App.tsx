@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AboutPage } from './components/AboutPage';
 import { AppShell } from './components/AppShell';
 import { AudioPlayer } from './components/AudioPlayer';
 import { ErrorBanner } from './components/ErrorBanner';
@@ -16,27 +17,55 @@ import { WelcomeModal } from './components/WelcomeModal';
 import { usePreferences } from './hooks/usePreferences';
 import { useTranscriber } from './hooks/useTranscriber';
 import { TRANSLATIONS } from './i18n/translations';
-import { formatHumanDuration } from './lib/format';
+import { triggerBlobDownload } from './lib/export';
+import { formatHumanDuration, formatWordCount } from './lib/format';
+import { buildPathForRoute, resolveRouteFromLocation } from './lib/router';
 import { hasSeenWelcomeModal, markWelcomeModalSeen } from './lib/welcomeStorage';
-import type { AppRoute, ToastItem, TranscriptSession } from './types';
+import type { AppRoute, ThemeMode, ToastItem, TranscriptSession } from './types';
+
+const THEME_CYCLE: ThemeMode[] = ['dark', 'light', 'auto'];
 
 export default function App() {
-  const { preferences, updatePreferences } = usePreferences();
+  const [route, setRouteState] = useState<AppRoute>(() =>
+    typeof window !== 'undefined'
+      ? resolveRouteFromLocation(window.location.pathname, import.meta.env.BASE_URL)
+      : 'home'
+  );
+
+  const { preferences, updatePreferences } = usePreferences(route);
   const t = TRANSLATIONS[preferences.uiLanguage];
 
   const transcriber = useTranscriber(preferences);
 
-  const [route, setRoute] = useState<AppRoute>('home');
   const [openEditorInEditMode, setOpenEditorInEditMode] = useState(false);
   const [welcomeOpen, setWelcomeOpen] = useState<boolean>(() => !hasSeenWelcomeModal());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [currentPlaybackTime, setCurrentPlaybackTime] = useState(-1);
+  const [seekRequest, setSeekRequest] = useState<{ timeSec: number; nonce: number } | null>(null);
+
+  const navigateTo = useCallback((nextRoute: AppRoute) => {
+    setRouteState(nextRoute);
+    if (typeof window !== 'undefined') {
+      const targetPath = buildPathForRoute(nextRoute, import.meta.env.BASE_URL);
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ route: nextRoute }, '', targetPath);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRouteState(resolveRouteFromLocation(window.location.pathname, import.meta.env.BASE_URL));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   const handleCloseWelcome = useCallback(() => {
     markWelcomeModalSeen();
     setWelcomeOpen(false);
   }, []);
-  const [currentPlaybackTime, setCurrentPlaybackTime] = useState(-1);
-  const [seekRequest, setSeekRequest] = useState<{ timeSec: number; nonce: number } | null>(null);
 
   const showToast = useCallback(
     (message: string, tone: ToastItem['tone'] = 'info') => {
@@ -59,35 +88,54 @@ export default function App() {
     });
   };
 
-  const handleToggleTheme = () => {
-    updatePreferences({
-      theme: preferences.theme === 'dark' ? 'light' : 'dark',
-    });
+  const handleCycleTheme = () => {
+    const idx = THEME_CYCLE.indexOf(preferences.theme);
+    const next = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length];
+    updatePreferences({ theme: next });
   };
 
   const handleOpenHistorySession = (session: TranscriptSession, startInEditMode = false) => {
     transcriber.loadHistorySession(session);
     setOpenEditorInEditMode(startInEditMode);
     setCurrentPlaybackTime(-1);
-    setRoute('transcribe');
+    navigateTo('transcribe');
   };
 
   const handleStartFreshUpload = () => {
     transcriber.removeSelectedFile();
     transcriber.clearTranscript();
     setOpenEditorInEditMode(false);
-    setRoute('transcribe');
+    navigateTo('transcribe');
   };
 
   const handleRecordedAudioReady = (file: File) => {
     void transcriber.selectFile(file);
     setOpenEditorInEditMode(false);
-    setRoute('transcribe');
+    navigateTo('transcribe');
   };
 
   const handleSeekTo = useCallback((seconds: number) => {
     setSeekRequest({ timeSec: seconds, nonce: Date.now() });
   }, []);
+
+  const handleExportHistoryBackup = useCallback(() => {
+    const json = transcriber.exportHistoryJson();
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    triggerBlobDownload(blob, `tafreegh-history-backup-${dateStamp}.json`);
+  }, [transcriber]);
+
+  const handleImportHistoryBackup = useCallback(
+    (rawJson: string): { ok: boolean; importedCount: number } => {
+      try {
+        const importedCount = transcriber.importHistoryJson(rawJson);
+        return { ok: true, importedCount };
+      } catch {
+        return { ok: false, importedCount: 0 };
+      }
+    },
+    [transcriber]
+  );
 
   const showUploadPanel =
     transcriber.status === 'idle' ||
@@ -103,19 +151,49 @@ export default function App() {
     transcriber.status === 'done' ||
     transcriber.status === 'transcribing';
 
+  // Contextual disabled reason directly beneath Start Transcription button
+  const missingSelectedProviderKey =
+    (transcriber.engine === 'groq' && !transcriber.hasGroqKey) ||
+    (transcriber.engine === 'xai' && !transcriber.hasXaiKey);
+
+  const isStartDisabled =
+    transcriber.isWorking || !transcriber.selectedAudio || missingSelectedProviderKey;
+
+  const startDisabledReason = transcriber.isWorking
+    ? t.upload.disabledReasonBusy
+    : !transcriber.selectedAudio
+    ? t.upload.disabledReasonNoFile
+    : transcriber.engine === 'groq' && !transcriber.hasGroqKey
+    ? t.upload.disabledReasonNoGroqKey
+    : transcriber.engine === 'xai' && !transcriber.hasXaiKey
+    ? t.upload.disabledReasonNoXaiKey
+    : null;
+
+  const hasActiveProviderKey =
+    transcriber.engine === 'offline'
+      ? true
+      : transcriber.engine === 'xai'
+      ? transcriber.hasXaiKey
+      : transcriber.hasGroqKey;
+
+  const canRunAbComparison =
+    Boolean(transcriber.selectedAudio) &&
+    !transcriber.isWorking &&
+    (transcriber.hasGroqKey || transcriber.hasXaiKey);
+
   return (
     <AppShell
       activeRoute={route}
       onNavigate={(nextRoute) => {
         setOpenEditorInEditMode(false);
-        setRoute(nextRoute);
+        navigateTo(nextRoute);
       }}
       t={t}
       uiLanguage={preferences.uiLanguage}
       onToggleLanguage={handleToggleLanguage}
       theme={preferences.theme}
-      onToggleTheme={handleToggleTheme}
-      hasGroqKey={transcriber.hasGroqKey}
+      onCycleTheme={handleCycleTheme}
+      hasActiveProviderKey={hasActiveProviderKey}
       historyCount={transcriber.historySessions.length}
       isWorking={transcriber.isWorking}
     >
@@ -132,12 +210,12 @@ export default function App() {
               if (!transcriber.isWorking && transcriber.status === 'done') {
                 handleStartFreshUpload();
               } else {
-                setRoute('transcribe');
+                navigateTo('transcribe');
               }
             }}
             onRecordedAudioReady={handleRecordedAudioReady}
             onOpenSession={(session) => handleOpenHistorySession(session, false)}
-            onViewAllHistory={() => setRoute('history')}
+            onViewAllHistory={() => navigateTo('history')}
             onShowToast={showToast}
           />
         )}
@@ -186,25 +264,115 @@ export default function App() {
                   t={t}
                   uiLanguage={preferences.uiLanguage}
                   engine={transcriber.engine}
+                  groqModel={transcriber.groqModel}
                   hasGroqKey={transcriber.hasGroqKey}
+                  hasXaiKey={transcriber.hasXaiKey}
                   modelId={transcriber.modelId}
                   language={transcriber.language}
+                  terminology={transcriber.terminology}
+                  terminologyPresets={transcriber.terminologyPresets}
+                  normalizeLoudness={preferences.normalizeLoudness}
+                  noiseReduction={preferences.noiseReduction}
+                  pendingOfflineConfirm={transcriber.pendingOfflineConfirm}
                   disabled={transcriber.isWorking}
                   onEngineChange={transcriber.setEngine}
+                  onGroqModelChange={transcriber.setGroqModel}
                   onModelChange={transcriber.setModelId}
                   onLanguageChange={transcriber.setLanguage}
-                  onOpenSettings={() => setRoute('settings')}
+                  onTerminologyChange={transcriber.setTerminology}
+                  onSavePreset={transcriber.addTerminologyPreset}
+                  onDeletePreset={transcriber.removeTerminologyPreset}
+                  onToggleNormalize={(val) => updatePreferences({ normalizeLoudness: val })}
+                  onToggleNoiseReduction={(val) => updatePreferences({ noiseReduction: val })}
+                  onConfirmOfflineDownload={transcriber.confirmOfflineDownloadAndStart}
+                  onCancelOfflineDownload={transcriber.cancelOfflineDownloadPrompt}
+                  onOpenSettings={() => navigateTo('settings')}
                 />
 
-                <div className="primary-cta-row">
+                <div className="primary-cta-stack">
+                  <div className="primary-cta-row">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-lg btn-full"
+                      disabled={isStartDisabled}
+                      aria-describedby={startDisabledReason ? 'start-disabled-reason' : undefined}
+                      onClick={transcriber.startTranscription}
+                    >
+                      {t.upload.startBtn}
+                    </button>
+
+                    {canRunAbComparison && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-lg"
+                        disabled={transcriber.isComparing}
+                        onClick={() => void transcriber.runProviderComparison()}
+                      >
+                        {transcriber.isComparing ? t.upload.compareRunning : t.upload.compareBtn}
+                      </button>
+                    )}
+                  </div>
+
+                  {startDisabledReason && (
+                    <p id="start-disabled-reason" className="cta-disabled-reason" role="note">
+                      {startDisabledReason}
+                    </p>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {/* Reproducible Provider A/B Comparison Results */}
+            {transcriber.comparisonRuns.length > 0 && (
+              <section className="surface-card compare-results-card" aria-label={t.upload.compareTitle}>
+                <div className="section-header-row">
+                  <div>
+                    <h2 className="section-title">{t.upload.compareTitle}</h2>
+                    <p className="muted-caption">{t.upload.compareSubtitle}</p>
+                  </div>
                   <button
                     type="button"
-                    className="btn btn-primary btn-lg btn-full"
-                    disabled={transcriber.isWorking || !transcriber.selectedAudio}
-                    onClick={transcriber.startTranscription}
+                    className="btn btn-secondary btn-sm"
+                    onClick={transcriber.clearComparisonRuns}
                   >
-                    {t.upload.startBtn}
+                    {t.upload.compareClose}
                   </button>
+                </div>
+
+                <div className="compare-runs-grid">
+                  {transcriber.comparisonRuns.map((run) => (
+                    <article key={run.id} className="compare-run-box">
+                      <div className="compare-run-head">
+                        <strong dir="ltr">
+                          {run.provider.toUpperCase()} · {run.model}
+                        </strong>
+                        <span className="meta-badge" dir="ltr">
+                          {(run.durationMs / 1000).toFixed(1)}s
+                        </span>
+                      </div>
+                      {run.error ? (
+                        <p className="inline-validation-error">{run.error}</p>
+                      ) : (
+                        <>
+                          <div className="compare-run-stats">
+                            <span>
+                              <bdi dir="ltr">
+                                {formatWordCount(run.wordCount, preferences.uiLanguage)}
+                              </bdi>
+                            </span>
+                            {run.reviewSegmentCount > 0 && (
+                              <span className="status-pill tone-warning">
+                                {run.reviewSegmentCount} ⚠
+                              </span>
+                            )}
+                          </div>
+                          <p className="compare-run-text" dir="auto">
+                            {run.transcript}
+                          </p>
+                        </>
+                      )}
+                    </article>
+                  ))}
                 </div>
               </section>
             )}
@@ -215,6 +383,7 @@ export default function App() {
                 t={t}
                 uiLanguage={preferences.uiLanguage}
                 engine={transcriber.engine}
+                groqModel={transcriber.groqModel}
                 status={transcriber.status}
                 isStalled={transcriber.isStalled}
                 selectedAudio={transcriber.selectedAudio}
@@ -241,7 +410,7 @@ export default function App() {
                 t={t}
                 error={transcriber.appError}
                 onRetry={transcriber.retryAfterError}
-                onOpenSettings={() => setRoute('settings')}
+                onOpenSettings={() => navigateTo('settings')}
                 onSwitchToOffline={transcriber.switchToOfflineFallback}
               />
             )}
@@ -275,6 +444,7 @@ export default function App() {
                   initialEditMode={openEditorInEditMode}
                   onSeekTo={handleSeekTo}
                   onChange={transcriber.setTranscript}
+                  onUpdateSegmentText={transcriber.updateSegmentText}
                   onClear={transcriber.clearTranscript}
                   onShowToast={showToast}
                 />
@@ -291,7 +461,10 @@ export default function App() {
             sessions={transcriber.historySessions}
             hasLoadError={transcriber.historyLoadError}
             onOpenSession={handleOpenHistorySession}
+            onRenameSession={transcriber.renameHistorySession}
             onDeleteSession={transcriber.removeHistorySession}
+            onExportBackup={handleExportHistoryBackup}
+            onImportBackup={handleImportHistoryBackup}
             onStartNew={handleStartFreshUpload}
             onShowToast={showToast}
           />
@@ -303,20 +476,46 @@ export default function App() {
             t={t}
             preferences={preferences}
             onUpdatePreferences={updatePreferences}
-            savedApiKey={transcriber.groqApiKey}
-            onSaveApiKey={transcriber.saveApiKey}
-            onDeleteApiKey={transcriber.removeApiKey}
+            savedGroqKey={transcriber.groqApiKey}
+            onSaveGroqKey={transcriber.saveApiKey}
+            onDeleteGroqKey={transcriber.removeApiKey}
+            savedXaiKey={transcriber.xaiApiKey}
+            onSaveXaiKey={transcriber.saveXaiKey}
+            onDeleteXaiKey={transcriber.removeXaiKey}
+            historyCount={transcriber.historySessions.length}
+            onExportHistoryBackup={handleExportHistoryBackup}
+            onImportHistoryBackup={handleImportHistoryBackup}
+            onClearAllHistory={transcriber.clearAllHistory}
             onSyncEngine={transcriber.setEngine}
+            onSyncGroqModel={transcriber.setGroqModel}
             onSyncAudioLanguage={transcriber.setLanguage}
             onSyncOfflineModel={transcriber.setModelId}
             onShowToast={showToast}
           />
         )}
 
-        <Footer t={t} onOpenAbout={() => setWelcomeOpen(true)} />
+        {/* 5. DEDICATED ABOUT DEVELOPER PAGE */}
+        {route === 'about' && (
+          <AboutPage
+            t={t}
+            uiLanguage={preferences.uiLanguage}
+            onStartTranscribing={() => navigateTo('transcribe')}
+          />
+        )}
+
+        <Footer
+          t={t}
+          uiLanguage={preferences.uiLanguage}
+          onOpenAbout={() => navigateTo('about')}
+        />
       </div>
 
-      <WelcomeModal isOpen={welcomeOpen} t={t} onClose={handleCloseWelcome} />
+      <WelcomeModal
+        isOpen={welcomeOpen}
+        t={t}
+        uiLanguage={preferences.uiLanguage}
+        onClose={handleCloseWelcome}
+      />
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
     </AppShell>
   );

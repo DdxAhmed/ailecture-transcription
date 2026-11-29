@@ -2,6 +2,8 @@ import { detectTextDirection, segmentBidiRuns, splitIntoReadableParagraphs } fro
 import { formatDurationClock } from './format';
 import type { TranscriptSegment, UiLanguage } from '../types';
 
+export type ExportFormat = 'txt' | 'md' | 'srt' | 'vtt' | 'docx' | 'pdf';
+
 export interface ExportTranscriptPayload {
   title: string;
   transcript: string;
@@ -20,7 +22,7 @@ function sanitizeFileName(raw: string): string {
   return cleaned || 'transcript';
 }
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
+export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -32,7 +34,7 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
 }
 
 /**
- * 1. Export as UTF-8 TXT (with BOM so Windows Notepad, iOS Files, and macOS display Arabic cleanly)
+ * 1. TXT Export (UTF-8 with BOM)
  */
 export function buildTxtContent(payload: ExportTranscriptPayload): string {
   const { title, transcript, segments, includeTimestamps } = payload;
@@ -51,13 +53,95 @@ export function buildTxtContent(payload: ExportTranscriptPayload): string {
 
 export function exportTranscriptAsTxt(payload: ExportTranscriptPayload): void {
   const content = buildTxtContent(payload);
-  // Prepend UTF-8 BOM (\uFEFF) for universal Arabic support across editors
   const blob = new Blob(['\uFEFF', content], { type: 'text/plain;charset=utf-8' });
   triggerBlobDownload(blob, `${sanitizeFileName(payload.title)}.txt`);
 }
 
 /**
- * Minimal zero-dependency ZIP builder (STORE method + CRC32) for standards-compliant .docx files.
+ * 2. Markdown (.md) Export
+ */
+export function buildMarkdownContent(payload: ExportTranscriptPayload): string {
+  const { title, transcript, segments, includeTimestamps, durationSeconds } = payload;
+  const metaParts: string[] = [];
+  if (durationSeconds !== null && durationSeconds !== undefined) {
+    metaParts.push(`**Duration:** ${formatDurationClock(durationSeconds)}`);
+  }
+
+  const metaLine = metaParts.length > 0 ? `${metaParts.join(' · ')}\n\n---\n\n` : '\n';
+
+  if (includeTimestamps && segments && segments.length > 0) {
+    const lines = segments
+      .map((seg) => `- **\`${formatDurationClock(seg.startSec)}\`** — ${seg.text.trim()}`)
+      .join('\n');
+    return `# ${title.trim()}\n\n${metaLine}${lines}\n`;
+  }
+
+  const paragraphs = splitIntoReadableParagraphs(transcript);
+  return `# ${title.trim()}\n\n${metaLine}${paragraphs.join('\n\n')}\n`;
+}
+
+export function exportTranscriptAsMarkdown(payload: ExportTranscriptPayload): void {
+  const content = buildMarkdownContent(payload);
+  const blob = new Blob(['\uFEFF', content], { type: 'text/markdown;charset=utf-8' });
+  triggerBlobDownload(blob, `${sanitizeFileName(payload.title)}.md`);
+}
+
+/**
+ * 3. SRT & 4. WebVTT Subtitle Exports (require real segment timestamps)
+ */
+function formatSubtitleTimestamp(seconds: number, separator: ',' | '.'): string {
+  const safe = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const totalMs = Math.round(safe * 1000);
+  const hrs = Math.floor(totalMs / 3_600_000);
+  const mins = Math.floor((totalMs % 3_600_000) / 60_000);
+  const secs = Math.floor((totalMs % 60_000) / 1000);
+  const ms = totalMs % 1000;
+
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(
+    secs
+  ).padStart(2, '0')}${separator}${String(ms).padStart(3, '0')}`;
+}
+
+export function buildSrtContent(segments: TranscriptSegment[]): string {
+  return segments
+    .map((seg, idx) => {
+      const start = formatSubtitleTimestamp(seg.startSec, ',');
+      const end = formatSubtitleTimestamp(Math.max(seg.startSec + 0.5, seg.endSec), ',');
+      return `${idx + 1}\n${start} --> ${end}\n${seg.text.trim()}`;
+    })
+    .join('\n\n')
+    .concat('\n');
+}
+
+export function exportTranscriptAsSrt(payload: ExportTranscriptPayload): boolean {
+  if (!payload.segments || payload.segments.length === 0) return false;
+  const srt = buildSrtContent(payload.segments);
+  const blob = new Blob(['\uFEFF', srt], { type: 'application/x-subrip;charset=utf-8' });
+  triggerBlobDownload(blob, `${sanitizeFileName(payload.title)}.srt`);
+  return true;
+}
+
+export function buildVttContent(segments: TranscriptSegment[]): string {
+  const cues = segments
+    .map((seg) => {
+      const start = formatSubtitleTimestamp(seg.startSec, '.');
+      const end = formatSubtitleTimestamp(Math.max(seg.startSec + 0.5, seg.endSec), '.');
+      return `${start} --> ${end}\n${seg.text.trim()}`;
+    })
+    .join('\n\n');
+  return `WEBVTT\n\n${cues}\n`;
+}
+
+export function exportTranscriptAsVtt(payload: ExportTranscriptPayload): boolean {
+  if (!payload.segments || payload.segments.length === 0) return false;
+  const vtt = buildVttContent(payload.segments);
+  const blob = new Blob(['\uFEFF', vtt], { type: 'text/vtt;charset=utf-8' });
+  triggerBlobDownload(blob, `${sanitizeFileName(payload.title)}.vtt`);
+  return true;
+}
+
+/**
+ * 5. Genuine OOXML .docx Export (Zero-dependency ZIP + <w:bidi/> RTL/LTR runs)
  */
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -90,15 +174,14 @@ function buildZipArchive(files: Array<{ name: string; content: string }>): Uint8
     const dataBytes = encoder.encode(file.content);
     const checksum = crc32(dataBytes);
 
-    // Local file header (30 bytes + name)
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
-    lv.setUint32(0, 0x04034b50, true); // signature
-    lv.setUint16(4, 20, true); // version needed
-    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
-    lv.setUint16(8, 0, true); // method: STORE
-    lv.setUint16(10, 0, true); // time
-    lv.setUint16(12, 0, true); // date
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
     lv.setUint32(14, checksum, true);
     lv.setUint32(18, dataBytes.length, true);
     lv.setUint32(22, dataBytes.length, true);
@@ -108,7 +191,6 @@ function buildZipArchive(files: Array<{ name: string; content: string }>): Uint8
 
     localParts.push(localHeader, dataBytes);
 
-    // Central directory header (46 bytes + name)
     const centralHeader = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(centralHeader.buffer);
     cv.setUint32(0, 0x02014b50, true);
@@ -195,9 +277,6 @@ function buildDocxParagraphXml(text: string, isHeading = false, timestampPrefix?
   return `<w:p>${pPr}${timestampRun}${runXml}</w:p>`;
 }
 
-/**
- * 2. Export as genuine Office Open XML (.docx) preserving RTL Arabic & LTR English runs
- */
 export function buildDocxBlob(payload: ExportTranscriptPayload): Blob {
   const { title, transcript, segments, includeTimestamps } = payload;
 
@@ -278,8 +357,7 @@ function renderBidiHtml(text: string): string {
 }
 
 /**
- * 3. Export as PDF using the browser's native HarfBuzz/CoreText layout engine
- * (guarantees flawless Arabic ligatures and mixed RTL/LTR typography).
+ * 6. CSP-safe Print-to-PDF Export (no inline <script> inside document HTML)
  */
 export function exportTranscriptAsPdf(payload: ExportTranscriptPayload): boolean {
   const { title, transcript, segments, includeTimestamps, uiLanguage, durationSeconds } = payload;
@@ -312,7 +390,7 @@ export function exportTranscriptAsPdf(payload: ExportTranscriptPayload): boolean
 <head>
   <meta charset="UTF-8" />
   <title>${escapeHtml(title)}</title>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700&family=IBM+Plex+Sans+Arabic:wght@400;600;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet" />
   <style>
     @page { margin: 20mm 18mm; }
     body {
@@ -328,12 +406,13 @@ export function exportTranscriptAsPdf(payload: ExportTranscriptPayload): boolean
       margin-bottom: 22px;
     }
     h1 {
+      font-family: 'Cairo', 'Inter', sans-serif;
       margin: 0 0 6px;
       font-size: 19pt;
       line-height: 1.35;
     }
     .meta {
-      color: #6B7280;
+      color: #4B5563;
       font-size: 10pt;
     }
     p {
@@ -356,28 +435,16 @@ export function exportTranscriptAsPdf(payload: ExportTranscriptPayload): boolean
 <body>
   <header>
     <h1>${escapeHtml(title)}</h1>
-    <div class="meta">${new Date().toLocaleDateString(uiLanguage === 'ar' ? 'ar-EG' : 'en-US')}${metaDuration}</div>
+    <div class="meta">${new Date().toLocaleDateString(
+      uiLanguage === 'ar' ? 'ar-EG' : 'en-US'
+    )}${metaDuration}</div>
   </header>
   <main>
     ${bodyHtml}
   </main>
-  <script>
-    window.addEventListener('load', () => {
-      setTimeout(() => { window.print(); }, 250);
-    });
-  </script>
 </body>
 </html>`;
 
-  const printWin = window.open('', '_blank', 'noopener,noreferrer');
-  if (printWin) {
-    printWin.document.open();
-    printWin.document.write(html);
-    printWin.document.close();
-    return true;
-  }
-
-  // Fallback to hidden iframe if popup blocker prevents new window
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';
   iframe.style.right = '0';
@@ -385,7 +452,9 @@ export function exportTranscriptAsPdf(payload: ExportTranscriptPayload): boolean
   iframe.style.width = '0';
   iframe.style.height = '0';
   iframe.style.border = '0';
+  iframe.setAttribute('aria-hidden', 'true');
   document.body.appendChild(iframe);
+
   const doc = iframe.contentWindow?.document;
   if (!doc) {
     iframe.remove();
@@ -394,10 +463,12 @@ export function exportTranscriptAsPdf(payload: ExportTranscriptPayload): boolean
   doc.open();
   doc.write(html);
   doc.close();
+
   window.setTimeout(() => {
     iframe.contentWindow?.focus();
     iframe.contentWindow?.print();
-    window.setTimeout(() => iframe.remove(), 3000);
-  }, 350);
+    window.setTimeout(() => iframe.remove(), 4000);
+  }, 450);
+
   return true;
 }

@@ -1,49 +1,25 @@
-/**
- * تخزين مفتاح Groq محلياً في localStorage فقط على جهاز المستخدم.
- * لا يُضمَّن أي مفتاح في الشيفرة المصدرية أو المستودع إطلاقاً.
- */
+import {
+  deleteProviderApiKey,
+  getProviderApiKey,
+  GROQ_KEY_STORAGE_NAME,
+  maskApiKey,
+  saveProviderApiKey,
+} from './keyStorage';
 
-export const GROQ_API_KEY_STORAGE_KEY = 'tafreegh_groq_api_key_v1';
+export const GROQ_API_KEY_STORAGE_KEY = GROQ_KEY_STORAGE_NAME;
 
 export function getStoredGroqApiKey(): string {
-  try {
-    if (typeof localStorage === 'undefined') return '';
-    return (localStorage.getItem(GROQ_API_KEY_STORAGE_KEY) || '').trim();
-  } catch {
-    return '';
-  }
+  return getProviderApiKey('groq');
 }
 
 export function saveGroqApiKey(rawKey: string): string {
-  // Strip accidental surrounding quotes, whitespace, or stray newlines when pasting
-  const cleaned = rawKey.trim().replace(/^["']+|["']+$/g, '').replace(/\s+/g, '');
-  try {
-    if (typeof localStorage !== 'undefined') {
-      if (cleaned) {
-        localStorage.setItem(GROQ_API_KEY_STORAGE_KEY, cleaned);
-      } else {
-        localStorage.removeItem(GROQ_API_KEY_STORAGE_KEY);
-      }
-    }
-  } catch {
-    // تجاهل أخطاء التصفح الخاص إن وجدت
-  }
-  return cleaned;
+  return saveProviderApiKey('groq', rawKey);
 }
 
 export function deleteGroqApiKey(): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(GROQ_API_KEY_STORAGE_KEY);
-    }
-  } catch {
-    // ignore
-  }
+  deleteProviderApiKey('groq');
 }
 
 export function maskGroqApiKey(key: string): string {
-  const trimmed = key.trim();
-  if (!trimmed) return '';
-  if (trimmed.length <= 10) return '••••••••';
-  return `${trimmed.slice(0, 4)}••••••••••••${trimmed.slice(-4)}`;
+  return maskApiKey(key);
 }

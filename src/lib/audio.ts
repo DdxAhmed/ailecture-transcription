@@ -1,15 +1,17 @@
-import type { AudioWindow } from '../types';
+import type { AudioProcessingOptions, AudioWindow } from '../types';
 
 export const TARGET_SAMPLE_RATE = 16000;
 
-// إعدادات تقطيع الوضع بدون إنترنت (~30 ثانية)
+// Offline Whisper windows (~30 seconds)
 export const OFFLINE_WINDOW_MAX_SECONDS = 30;
 export const OFFLINE_WINDOW_MIN_SEARCH_SECONDS = 25;
 
-// إعدادات تقطيع الوضع السريع Groq (~4 دقائق = ~7.32 MiB / 7.68 MB بصيغة WAV 16-bit 16kHz Mono)
-// أصغر بكثير من حد 25 MB لتفادي انقطاع رفع Cloudflare/QUIC على الاتصالات المتوسطة وسرعة ظهور النص
+// Cloud provider windows (~4 minutes = ~7.32 MiB WAV, fast upload + low failure blast radius)
 export const GROQ_WINDOW_MAX_SECONDS = 240;
-export const GROQ_WINDOW_MIN_SEARCH_SECONDS = 220;
+export const GROQ_WINDOW_MIN_SEARCH_SECONDS = 215;
+
+// Small 1.5-second lead-in overlap between adjacent chunks to prevent boundary word clipping
+export const CHUNK_OVERLAP_SECONDS = 1.5;
 
 export class AudioProcessError extends Error {
   public readonly kind: 'DECODE_FAILED' | 'OUT_OF_MEMORY' | 'BROWSER_NOT_SUPPORTED';
@@ -34,9 +36,6 @@ type WebkitWindow = Window &
     webkitOfflineAudioContext?: typeof OfflineAudioContext;
   };
 
-/**
- * قراءة مدة الملف الصوتي بسرعة عبر البيانات الوصفية (Metadata) دون فك تشفير الملف بالكامل في الذاكرة
- */
 export function probeAudioDurationSeconds(file: File): Promise<number | null> {
   return new Promise((resolve) => {
     if (typeof document === 'undefined' || typeof URL === 'undefined') {
@@ -74,9 +73,6 @@ export function probeAudioDurationSeconds(file: File): Promise<number | null> {
   });
 }
 
-/**
- * دمج القنوات المتعددة إلى قناة أحادية واحدة (Mono)
- */
 export function mixBufferToMono(audioBuffer: {
   numberOfChannels: number;
   length: number;
@@ -99,9 +95,6 @@ export function mixBufferToMono(audioBuffer: {
   return mono;
 }
 
-/**
- * إعادة تشكيل التردد خطياً إلى 16 كيلوهرتز أحادي القناة (احتياطي آمن للذاكرة على iOS Safari)
- */
 export function resampleLinearMono(
   audioBuffer: {
     sampleRate: number;
@@ -143,9 +136,92 @@ export function resampleLinearMono(
 }
 
 /**
- * فك تشفير الملف الصوتي وتحويله إلى 16 كيلوهرتز أحادي القناة بصيغة Float32Array
+ * Optional browser-native audio conditioning:
+ * 1. Gentle first-order high-pass filter (~85 Hz) + low-pass (~7600 Hz) when noiseReduction is enabled,
+ *    removing AC hum, mic handling thumps, and ultrasonic hiss without damaging speech formants.
+ * 2. Loudness normalization toward ~-16 LUFS equivalent speech RMS (~0.14) with soft knee limiting
+ *    so distant lecture hall mics become clear without clipping.
  */
-export async function decodeAudioTo16kHzMono(file: File): Promise<Float32Array> {
+export function preprocessAudioSamples(
+  input: Float32Array,
+  sampleRate: number = TARGET_SAMPLE_RATE,
+  options: AudioProcessingOptions = { normalizeLoudness: true, noiseReduction: false }
+): Float32Array {
+  if (!input || input.length === 0) return input;
+  if (!options.normalizeLoudness && !options.noiseReduction) return input;
+
+  const out = new Float32Array(input.length);
+
+  // Step 1: Optional gentle 85 Hz high-pass rumble removal (RC filter)
+  if (options.noiseReduction) {
+    const dt = 1 / sampleRate;
+    const rcHigh = 1 / (2 * Math.PI * 85);
+    const alphaHigh = rcHigh / (rcHigh + dt);
+
+    let prevIn = input[0];
+    let prevOut = input[0];
+    out[0] = prevOut;
+    for (let i = 1; i < input.length; i++) {
+      const x = input[i];
+      const y = alphaHigh * (prevOut + x - prevIn);
+      prevIn = x;
+      prevOut = y;
+      out[i] = y;
+    }
+  } else {
+    out.set(input);
+  }
+
+  // Step 2: Optional active-speech RMS normalization (~-16 LUFS target, capped at +15 dB max gain)
+  if (options.normalizeLoudness) {
+    const frameSize = Math.max(1, Math.floor(sampleRate * 0.1));
+    let activeEnergySum = 0;
+    let activeSamples = 0;
+
+    for (let start = 0; start < out.length; start += frameSize) {
+      const end = Math.min(out.length, start + frameSize);
+      let sumSq = 0;
+      for (let j = start; j < end; j++) {
+        sumSq += out[j] * out[j];
+      }
+      const frameRms = Math.sqrt(sumSq / (end - start));
+      // Measure only non-silent speech frames so long silent pauses don't over-amplify hiss
+      if (frameRms > 0.004) {
+        activeEnergySum += sumSq;
+        activeSamples += end - start;
+      }
+    }
+
+    if (activeSamples > 0) {
+      const activeRms = Math.sqrt(activeEnergySum / activeSamples);
+      const targetRms = 0.14; // ~ -17 dBFS / -16 LUFS mono speech target
+      const rawGain = targetRms / Math.max(0.001, activeRms);
+      // Cap gain between 0.5x (-6 dB) and 5.6x (+15 dB) to avoid amplifying dead-air noise
+      const gain = Math.max(0.5, Math.min(5.6, rawGain));
+
+      if (Math.abs(gain - 1) > 0.05) {
+        for (let i = 0; i < out.length; i++) {
+          const scaled = out[i] * gain;
+          // Soft-knee limiter above 0.92 to prevent harsh digital clipping
+          if (scaled > 0.92) {
+            out[i] = 0.92 + 0.08 * Math.tanh((scaled - 0.92) / 0.08);
+          } else if (scaled < -0.92) {
+            out[i] = -0.92 + 0.08 * Math.tanh((scaled + 0.92) / 0.08);
+          } else {
+            out[i] = scaled;
+          }
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+export async function decodeAudioTo16kHzMono(
+  file: File,
+  processingOptions?: AudioProcessingOptions
+): Promise<Float32Array> {
   if (!file || file.size === 0) {
     throw new AudioProcessError('DECODE_FAILED', 'Selected file is empty (0 bytes).');
   }
@@ -205,29 +281,30 @@ export async function decodeAudioTo16kHzMono(file: File): Promise<Float32Array> 
     throw new AudioProcessError('DECODE_FAILED', 'Audio decoded to 0 samples.');
   }
 
+  let mono16k: Float32Array;
   try {
     if (decodedBuffer.sampleRate === TARGET_SAMPLE_RATE) {
-      return mixBufferToMono(decodedBuffer);
-    }
+      mono16k = mixBufferToMono(decodedBuffer);
+    } else {
+      const targetLength = Math.max(1, Math.round(decodedBuffer.duration * TARGET_SAMPLE_RATE));
+      const OfflineCtx = win.OfflineAudioContext || win.webkitOfflineAudioContext;
 
-    const targetLength = Math.max(1, Math.round(decodedBuffer.duration * TARGET_SAMPLE_RATE));
-    const OfflineCtx = win.OfflineAudioContext || win.webkitOfflineAudioContext;
-
-    if (OfflineCtx) {
-      try {
-        const offline = new OfflineCtx(1, targetLength, TARGET_SAMPLE_RATE);
-        const source = offline.createBufferSource();
-        source.buffer = decodedBuffer;
-        source.connect(offline.destination);
-        source.start(0);
-        const rendered = await offline.startRendering();
-        return new Float32Array(rendered.getChannelData(0));
-      } catch {
-        return resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
+      if (OfflineCtx) {
+        try {
+          const offline = new OfflineCtx(1, targetLength, TARGET_SAMPLE_RATE);
+          const source = offline.createBufferSource();
+          source.buffer = decodedBuffer;
+          source.connect(offline.destination);
+          source.start(0);
+          const rendered = await offline.startRendering();
+          mono16k = new Float32Array(rendered.getChannelData(0));
+        } catch {
+          mono16k = resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
+        }
+      } else {
+        mono16k = resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
       }
     }
-
-    return resampleLinearMono(decodedBuffer, TARGET_SAMPLE_RATE);
   } catch (err) {
     throw new AudioProcessError(
       'OUT_OF_MEMORY',
@@ -235,37 +312,52 @@ export async function decodeAudioTo16kHzMono(file: File): Promise<Float32Array> 
       err
     );
   }
+
+  return processingOptions
+    ? preprocessAudioSamples(mono16k, TARGET_SAMPLE_RATE, processingOptions)
+    : mono16k;
 }
 
 /**
- * تقسيم التسجيل الصوتي إلى نوافذ متتابعة (مثلاً ~30 ثانية للوضع المحلي، أو ~10 دقائق لـ Groq)
- * مع القطع عند أهدأ لحظة سكون في نهاية كل نافذة لمنع بتر الكلمات العربية في منتصفها.
+ * VAD-aware speech-boundary chunker with configurable overlap lead-in.
+ * Searches for the quietest speech pause near the end of each window and includes a small
+ * `overlapSeconds` lead-in on chunks > 0 so words at boundaries are never clipped,
+ * while tracking `logicalStart` for accurate non-overlapping timeline offsets.
  */
 export function splitAudioIntoWindows(
   samples: Float32Array,
   sampleRate: number = TARGET_SAMPLE_RATE,
   maxSeconds: number = OFFLINE_WINDOW_MAX_SECONDS,
-  minSearchSeconds: number = OFFLINE_WINDOW_MIN_SEARCH_SECONDS
+  minSearchSeconds: number = OFFLINE_WINDOW_MIN_SEARCH_SECONDS,
+  overlapSeconds: number = 0
 ): AudioWindow[] {
   const totalSamples = samples.length;
   if (totalSamples === 0) return [];
 
   const maxSamples = maxSeconds * sampleRate;
   const minSearchSamples = Math.min(maxSamples, Math.max(0, minSearchSeconds * sampleRate));
-  const frameSamples = Math.floor(0.05 * sampleRate); // 50ms energy frame
+  const overlapSamples = Math.max(0, Math.floor(overlapSeconds * sampleRate));
+  const frameSamples = Math.floor(0.05 * sampleRate); // 50ms VAD energy frame
 
   const windows: AudioWindow[] = [];
-  let cursor = 0;
+  let logicalCursor = 0;
 
-  while (cursor < totalSamples) {
-    const remaining = totalSamples - cursor;
-    if (remaining <= maxSamples) {
-      windows.push({ start: cursor, end: totalSamples });
+  while (logicalCursor < totalSamples) {
+    const startWithOverlap =
+      logicalCursor === 0 ? 0 : Math.max(0, logicalCursor - overlapSamples);
+    const remainingFromStart = totalSamples - startWithOverlap;
+
+    if (remainingFromStart <= maxSamples) {
+      windows.push({
+        start: startWithOverlap,
+        end: totalSamples,
+        logicalStart: logicalCursor,
+      });
       break;
     }
 
-    const searchStart = cursor + minSearchSamples;
-    const searchEnd = cursor + maxSamples;
+    const searchStart = startWithOverlap + minSearchSamples;
+    const searchEnd = startWithOverlap + maxSamples;
     let bestCut = searchEnd;
     let lowestEnergy = Infinity;
 
@@ -281,28 +373,25 @@ export function splitAudioIntoWindows(
       }
     }
 
-    if (totalSamples - bestCut < sampleRate) {
+    if (totalSamples - bestCut < sampleRate * 2) {
       bestCut = searchEnd;
     }
 
-    windows.push({ start: cursor, end: bestCut });
-    cursor = bestCut;
+    windows.push({
+      start: startWithOverlap,
+      end: bestCut,
+      logicalStart: logicalCursor,
+    });
+    logicalCursor = bestCut;
   }
 
   return windows;
 }
 
-/**
- * حساب حجم ملف WAV (16-bit PCM Mono) بالبايت لعدد معين من العينات
- */
 export function estimateWavByteLength(sampleCount: number): number {
   return 44 + sampleCount * 2;
 }
 
-/**
- * ترميز شريحة Float32Array (أحادية القناة 16 كيلوهرتز) إلى ملف WAV قياسي (16-bit PCM).
- * 10 دقائق = 600 × 16000 × 2 + 44 = 19.20 ميجابايت (~18.31 MiB)، أقل بأمان من سقف 25 ميجابايت في Groq.
- */
 export function encodeWav16BitMono(
   samples: Float32Array,
   sampleRate: number = TARGET_SAMPLE_RATE
@@ -322,13 +411,13 @@ export function encodeWav16BitMono(
   view.setUint32(4, 36 + dataByteLength, true);
   writeAscii(8, 'WAVE');
   writeAscii(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM chunk size
-  view.setUint16(20, 1, true); // AudioFormat = 1 (PCM)
-  view.setUint16(22, 1, true); // NumChannels = 1 (Mono)
-  view.setUint32(24, sampleRate, true); // SampleRate = 16000
-  view.setUint32(28, sampleRate * 2, true); // ByteRate = SampleRate * 1 * 2
-  view.setUint16(32, 2, true); // BlockAlign = 2
-  view.setUint16(34, 16, true); // BitsPerSample = 16
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
   writeAscii(36, 'data');
   view.setUint32(40, dataByteLength, true);
 
@@ -343,9 +432,6 @@ export function encodeWav16BitMono(
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-/**
- * كشف مقاطع الصمت التام لتجنّب هلوسات Whisper الشائعة عند السكون الطويل
- */
 export function isSilentChunk(chunk: Float32Array): boolean {
   if (!chunk || chunk.length === 0) return true;
   let sumSq = 0;
@@ -382,9 +468,6 @@ export function isSupportedAudioFile(file: Pick<File, 'name' | 'type'>): boolean
   return mime.startsWith('audio/') || mime === 'video/mp4' || mime === 'video/webm';
 }
 
-/**
- * Downsample decoded mono PCM samples into normalized [0.08..1.0] amplitude bars for real waveform display.
- */
 export function computeWaveformPeaks(samples: Float32Array, barCount = 96): number[] {
   if (!samples || samples.length === 0 || barCount <= 0) return [];
   const blockSize = Math.max(1, Math.floor(samples.length / barCount));

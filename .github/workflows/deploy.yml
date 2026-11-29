@@ -34,7 +34,9 @@ jobs:
         run: npm ci
 
       - name: Build static PWA (base auto-detected from GITHUB_REPOSITORY)
-        run: npm run build
+        run: |
+          npm run build
+          cp dist/index.html dist/404.html
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

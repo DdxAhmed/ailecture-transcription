@@ -107,7 +107,6 @@ export function HomePage({
 
   return (
     <div className="page-stack page-enter">
-      {/* Hero Section */}
       <section className="hero-card">
         <span className="hero-badge">{t.home.badge}</span>
         <h1 className="hero-title">{t.home.welcomeTitle}</h1>
@@ -118,8 +117,8 @@ export function HomePage({
             <div className="recorder-status-group">
               <span className="recording-pulse" aria-hidden="true" />
               <strong>{t.home.recordingLive}</strong>
-              <span className="recorder-clock" dir="ltr">
-                {formatDurationClock(recordSeconds)}
+              <span className="recorder-clock">
+                <bdi dir="ltr">{formatDurationClock(recordSeconds)}</bdi>
               </span>
             </div>
             <button type="button" className="btn btn-danger" onClick={stopRecording}>
@@ -155,14 +154,13 @@ export function HomePage({
         )}
       </section>
 
-      {/* Supported Formats */}
       <section className="surface-card formats-card" aria-label={t.home.supportedFormatsTitle}>
         <div className="formats-header">
           <h2 className="section-title-sm">{t.home.supportedFormatsTitle}</h2>
           <div className="format-pills" dir="ltr">
             {SUPPORTED_FORMATS.map((fmt) => (
               <span key={fmt} className="format-pill">
-                {fmt}
+                <bdi dir="ltr">{fmt}</bdi>
               </span>
             ))}
           </div>
@@ -170,31 +168,16 @@ export function HomePage({
         <p className="muted-caption">{t.home.supportedFormatsNote}</p>
       </section>
 
-      {/* Recent Transcription Sessions */}
-      <section className="surface-card">
-        <div className="section-header-row">
-          <h2 className="section-title">{t.home.recentTitle}</h2>
-          {recentSessions.length > 0 && (
+      {/* Only render Recent Sessions section when sessions exist — avoids duplicate empty state */}
+      {recentSessions.length > 0 && (
+        <section className="surface-card">
+          <div className="section-header-row">
+            <h2 className="section-title">{t.home.recentTitle}</h2>
             <button type="button" className="btn-ghost-link" onClick={onViewAllHistory}>
               {t.home.viewAllHistory}
             </button>
-          )}
-        </div>
-
-        {recentSessions.length === 0 ? (
-          <div className="empty-state-box">
-            <div className="empty-state-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-                <line x1="8" y1="13" x2="16" y2="13" />
-                <line x1="8" y1="17" x2="13" y2="17" />
-              </svg>
-            </div>
-            <h3>{t.home.noRecentTitle}</h3>
-            <p>{t.home.noRecentDesc}</p>
           </div>
-        ) : (
+
           <div className="recent-grid">
             {recentSessions.slice(0, 4).map((session) => (
               <button
@@ -204,9 +187,11 @@ export function HomePage({
                 onClick={() => onOpenSession(session)}
               >
                 <div className="recent-card-top">
-                  <strong className="recent-card-title">{session.title}</strong>
-                  <span className="format-pill format-pill-sm" dir="ltr">
-                    {session.fileFormat}
+                  <strong className="recent-card-title" dir="auto">
+                    {session.title}
+                  </strong>
+                  <span className="format-pill format-pill-sm">
+                    <bdi dir="ltr">{session.fileFormat}</bdi>
                   </span>
                 </div>
                 <p className="recent-card-preview" dir="auto">
@@ -215,13 +200,15 @@ export function HomePage({
                 </p>
                 <div className="recent-card-meta">
                   <span>{formatSessionDate(session.updatedAt || session.createdAt, uiLanguage)}</span>
-                  <span>{formatWordCount(session.wordCount, uiLanguage)}</span>
+                  <span>
+                    <bdi dir="ltr">{formatWordCount(session.wordCount, uiLanguage)}</bdi>
+                  </span>
                 </div>
               </button>
             ))}
           </div>
-        )}
-      </section>
+        </section>
+      )}
     </div>
   );
 }

@@ -281,6 +281,7 @@ async function handleTranscribeChunk(
     task: 'transcribe',
     return_timestamps: false,
   };
+  // In 'mixed' mode, omit `language` so Whisper performs multilingual detection/code-switching
   if (language === 'ar') {
     options.language = 'arabic';
   } else if (language === 'en') {

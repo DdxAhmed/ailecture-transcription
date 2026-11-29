@@ -7,14 +7,36 @@ interface InstallHintProps {
   t: Translations;
 }
 
+/**
+ * Strictly detect non-standalone iOS Mobile Safari only.
+ * Excludes Chrome on iOS (CriOS), Firefox (FxiOS), Edge (EdgiOS), Opera (OPiOS), and desktop browsers.
+ */
+export function isIosMobileSafariBrowser(
+  userAgent: string,
+  platform: string,
+  maxTouchPoints: number
+): boolean {
+  const isIOSDevice =
+    /iPad|iPhone|iPod/.test(userAgent) ||
+    (platform === 'MacIntel' && maxTouchPoints > 1);
+  if (!isIOSDevice) return false;
+
+  const isWebKitSafari = /Safari/i.test(userAgent);
+  const isThirdPartyIosBrowser = /CriOS|FxiOS|EdgiOS|OPiOS|DuckDuckGo|GSA/i.test(userAgent);
+  return isWebKitSafari && !isThirdPartyIosBrowser;
+}
+
 export function InstallHint({ t }: InstallHintProps) {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
     const ua = navigator.userAgent || '';
-    const isIOS =
-      /iPad|iPhone|iPod/.test(ua) ||
-      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isSafariIos = isIosMobileSafariBrowser(
+      ua,
+      navigator.platform || '',
+      navigator.maxTouchPoints || 0
+    );
+
     const nav = window.navigator as Navigator & { standalone?: boolean };
     const isStandalone =
       nav.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
@@ -26,7 +48,7 @@ export function InstallHint({ t }: InstallHintProps) {
       dismissed = false;
     }
 
-    if (isIOS && !isStandalone && !dismissed) {
+    if (isSafariIos && !isStandalone && !dismissed) {
       setVisible(true);
     }
   }, []);

@@ -7,11 +7,16 @@ import {
 } from '../lib/bidi';
 import {
   exportTranscriptAsDocx,
+  exportTranscriptAsMarkdown,
   exportTranscriptAsPdf,
+  exportTranscriptAsSrt,
   exportTranscriptAsTxt,
+  exportTranscriptAsVtt,
 } from '../lib/export';
 import { countWords, formatDurationClock, formatWordCount } from '../lib/format';
+import { classifySegmentQuality, countFlaggedSegments } from '../lib/quality';
 import type {
+  SegmentQualityLevel,
   TranscriptFontSize,
   TranscriptSegment,
   UiLanguage,
@@ -33,6 +38,7 @@ interface TranscriptViewProps {
   initialEditMode?: boolean;
   onSeekTo?: (seconds: number) => void;
   onChange: (value: string) => void;
+  onUpdateSegmentText?: (segmentId: string, newText: string) => void;
   onClear: () => void;
   onShowToast: (message: string, tone?: 'info' | 'success' | 'warning' | 'danger') => void;
 }
@@ -100,15 +106,21 @@ export function TranscriptView({
   initialEditMode = false,
   onSeekTo,
   onChange,
+  onUpdateSegmentText,
   onClear,
   onShowToast,
 }: TranscriptViewProps) {
   const [isEditing, setIsEditing] = useState(initialEditMode);
   const [searchQuery, setSearchQuery] = useState('');
   const [showTimestamps, setShowTimestamps] = useState(true);
+  const [reviewFilterOnly, setReviewFilterOnly] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
-  // Undo / Redo stacks for Edit Mode
+  // Inline single-segment editor state
+  const [editingSegmentId, setEditingSegmentId] = useState<string | null>(null);
+  const [editingSegmentDraft, setEditingSegmentDraft] = useState<string>('');
+
+  // Undo / Redo stacks for Full-Text Edit Mode
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
 
@@ -130,7 +142,6 @@ export function TranscriptView({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [exportMenuOpen]);
 
-  // Smooth auto-scroll during live streaming
   useEffect(() => {
     if (isBusy && readAreaRef.current) {
       readAreaRef.current.scrollTop = readAreaRef.current.scrollHeight;
@@ -141,6 +152,35 @@ export function TranscriptView({
   const hasContent = words > 0;
   const paragraphs = useMemo(() => splitIntoReadableParagraphs(transcript), [transcript]);
   const hasRealSegments = segments.length > 0;
+
+  const normalizedSegments = useMemo(
+    () =>
+      segments.map((seg) => ({
+        ...seg,
+        quality: seg.quality ?? classifySegmentQuality(seg),
+      })),
+    [segments]
+  );
+
+  const flaggedSummary = useMemo(
+    () => countFlaggedSegments(normalizedSegments),
+    [normalizedSegments]
+  );
+  const flaggedCount = flaggedSummary.totalFlagged;
+
+  useEffect(() => {
+    if (flaggedCount === 0 && reviewFilterOnly) {
+      setReviewFilterOnly(false);
+    }
+  }, [flaggedCount, reviewFilterOnly]);
+
+  const displayedSegments = useMemo(
+    () =>
+      reviewFilterOnly
+        ? normalizedSegments.filter((s) => s.quality && s.quality !== 'good')
+        : normalizedSegments,
+    [normalizedSegments, reviewFilterOnly]
+  );
 
   const searchMatchCount = useMemo(() => {
     const q = searchQuery.trim();
@@ -194,7 +234,7 @@ export function TranscriptView({
   const exportPayload = {
     title: title.trim() || (uiLanguage === 'ar' ? 'تفريغ-محاضرة' : 'lecture-transcript'),
     transcript,
-    segments: hasRealSegments && showTimestamps ? segments : undefined,
+    segments: hasRealSegments ? normalizedSegments : undefined,
     includeTimestamps: hasRealSegments && showTimestamps,
     durationSeconds,
     uiLanguage,
@@ -205,6 +245,13 @@ export function TranscriptView({
     exportTranscriptAsTxt(exportPayload);
     setExportMenuOpen(false);
     onShowToast(t.editor.exportedTxtToast, 'success');
+  };
+
+  const handleExportMd = () => {
+    if (!hasContent) return;
+    exportTranscriptAsMarkdown(exportPayload);
+    setExportMenuOpen(false);
+    onShowToast(t.editor.exportedMdToast, 'success');
   };
 
   const handleExportDocx = () => {
@@ -221,15 +268,36 @@ export function TranscriptView({
     onShowToast(t.editor.exportedPdfToast, 'info');
   };
 
+  const handleExportSrt = () => {
+    if (!hasRealSegments) return;
+    exportTranscriptAsSrt(exportPayload);
+    setExportMenuOpen(false);
+    onShowToast(t.editor.exportedSrtToast, 'success');
+  };
+
+  const handleExportVtt = () => {
+    if (!hasRealSegments) return;
+    exportTranscriptAsVtt(exportPayload);
+    setExportMenuOpen(false);
+    onShowToast(t.editor.exportedVttToast, 'success');
+  };
+
+  const getQualityBadgeLabel = (quality?: SegmentQualityLevel): string | null => {
+    if (!quality || quality === 'good') return null;
+    if (quality === 'low-confidence') return t.editor.qualityLowConfidence;
+    if (quality === 'possible-silence') return t.editor.qualityPossibleSilence;
+    return t.editor.qualityNeedsReview;
+  };
+
   const fontIndex = FONT_SIZE_ORDER.indexOf(fontSize);
   const canShrinkFont = fontIndex > 0;
   const canGrowFont = fontIndex < FONT_SIZE_ORDER.length - 1;
 
-  const canRenderSegments = !isEditing && hasRealSegments && showTimestamps;
+  const canRenderSegments = !isEditing && hasRealSegments && (showTimestamps || reviewFilterOnly);
 
   return (
     <section className="surface-card editor-card" aria-label={t.editor.titlePlaceholder}>
-      {/* Document Title + Live Save Status */}
+      {/* Document Title + Live Save & Review Badges */}
       <div className="editor-header-row">
         <input
           type="text"
@@ -242,7 +310,26 @@ export function TranscriptView({
         />
 
         <div className="editor-meta-badges">
-          <span className="meta-badge">{formatWordCount(words, uiLanguage)}</span>
+          <span className="meta-badge">
+            <bdi dir="ltr">{formatWordCount(words, uiLanguage)}</bdi>
+          </span>
+
+          {flaggedCount > 0 && (
+            <button
+              type="button"
+              className={`meta-badge review-counter-badge ${reviewFilterOnly ? 'is-active' : ''}`}
+              title={t.editor.filterReviewOnly}
+              aria-pressed={reviewFilterOnly}
+              onClick={() => {
+                setIsEditing(false);
+                setReviewFilterOnly((v) => !v);
+              }}
+            >
+              <span>⚠</span>
+              <span>{interpolate(t.editor.reviewCountBadge, { count: flaggedCount })}</span>
+            </button>
+          )}
+
           <span className={`meta-badge save-badge ${isBusy ? 'is-live' : `is-${saveStatus}`}`}>
             {isBusy
               ? t.editor.liveStreaming
@@ -303,9 +390,21 @@ export function TranscriptView({
             <button
               type="button"
               className={`btn btn-sm ${showTimestamps ? 'btn-subtle-active' : 'btn-secondary'}`}
+              aria-pressed={showTimestamps}
               onClick={() => setShowTimestamps((v) => !v)}
             >
               {t.editor.toggleTimestamps}
+            </button>
+          )}
+
+          {flaggedCount > 0 && !isEditing && (
+            <button
+              type="button"
+              className={`btn btn-sm ${reviewFilterOnly ? 'btn-subtle-active' : 'btn-secondary'}`}
+              aria-pressed={reviewFilterOnly}
+              onClick={() => setReviewFilterOnly((v) => !v)}
+            >
+              {t.editor.filterReviewOnly}
             </button>
           )}
         </div>
@@ -339,7 +438,7 @@ export function TranscriptView({
               title={t.editor.fontSizeSmaller}
               aria-label={t.editor.fontSizeSmaller}
             >
-              A-
+              <bdi dir="ltr">A-</bdi>
             </button>
             <button
               type="button"
@@ -349,7 +448,7 @@ export function TranscriptView({
               title={t.editor.fontSizeLarger}
               aria-label={t.editor.fontSizeLarger}
             >
-              A+
+              <bdi dir="ltr">A+</bdi>
             </button>
           </div>
 
@@ -357,18 +456,9 @@ export function TranscriptView({
             type="button"
             className="btn btn-secondary btn-sm"
             disabled={!hasContent}
-            onClick={handleCopyAll}
+            onClick={() => void handleCopyAll()}
           >
             {t.editor.copyAll}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={!hasContent}
-            onClick={handleExportTxt}
-          >
-            {t.editor.downloadTxt}
           </button>
 
           <div className="export-dropdown" ref={exportMenuRef}>
@@ -388,12 +478,25 @@ export function TranscriptView({
                 <button type="button" role="menuitem" className="dropdown-item" onClick={handleExportTxt}>
                   {t.editor.exportTxt}
                 </button>
+                <button type="button" role="menuitem" className="dropdown-item" onClick={handleExportMd}>
+                  {t.editor.exportMd}
+                </button>
                 <button type="button" role="menuitem" className="dropdown-item" onClick={handleExportDocx}>
                   {t.editor.exportDocx}
                 </button>
                 <button type="button" role="menuitem" className="dropdown-item" onClick={handleExportPdf}>
                   {t.editor.exportPdf}
                 </button>
+                {hasRealSegments && (
+                  <>
+                    <button type="button" role="menuitem" className="dropdown-item" onClick={handleExportSrt}>
+                      {t.editor.exportSrt}
+                    </button>
+                    <button type="button" role="menuitem" className="dropdown-item" onClick={handleExportVtt}>
+                      {t.editor.exportVtt}
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -412,6 +515,12 @@ export function TranscriptView({
         </div>
       </div>
 
+      {flaggedCount > 0 && !isEditing && (
+        <div className="quality-disclaimer-bar" role="note">
+          {t.editor.qualityDisclaimer}
+        </div>
+      )}
+
       {/* Document Workspace */}
       {isEditing ? (
         <textarea
@@ -424,37 +533,100 @@ export function TranscriptView({
           aria-label={t.editor.editMode}
         />
       ) : (
-        <div
-          ref={readAreaRef}
-          className={`transcript-document font-${fontSize}`}
-        >
+        <div ref={readAreaRef} className={`transcript-document font-${fontSize}`}>
           {!hasContent ? (
             <p className="transcript-placeholder">{t.editor.emptyPlaceholder}</p>
           ) : canRenderSegments ? (
             <div className="segments-list">
-              {segments.map((seg) => {
+              {displayedSegments.map((seg) => {
                 const segDir = detectTextDirection(seg.text);
                 const isActiveSeg =
                   currentPlaybackTime >= seg.startSec && currentPlaybackTime < seg.endSec;
+                const qualityClass =
+                  seg.quality && seg.quality !== 'good'
+                    ? `segment-quality-${seg.quality}`
+                    : '';
+                const qualityLabel = getQualityBadgeLabel(seg.quality);
+                const isInlineEditing = editingSegmentId === seg.id;
+
                 return (
                   <article
                     key={seg.id}
-                    className={`segment-row ${isActiveSeg ? 'is-active-segment' : ''}`}
+                    className={`segment-row ${isActiveSeg ? 'is-active-segment' : ''} ${qualityClass}`}
                   >
-                    <button
-                      type="button"
-                      className="timestamp-chip"
-                      dir="ltr"
-                      title={interpolate(t.player.seekToTimestamp, {
-                        time: formatDurationClock(seg.startSec),
-                      })}
-                      onClick={() => onSeekTo?.(seg.startSec)}
-                    >
-                      {formatDurationClock(seg.startSec)}
-                    </button>
-                    <p className="transcript-paragraph" dir={segDir}>
-                      <BidiParagraphContent text={seg.text} query={searchQuery} />
-                    </p>
+                    <div className="segment-side-col">
+                      <button
+                        type="button"
+                        className="timestamp-chip"
+                        dir="ltr"
+                        title={interpolate(t.player.seekToTimestamp, {
+                          time: formatDurationClock(seg.startSec),
+                        })}
+                        onClick={() => onSeekTo?.(seg.startSec)}
+                      >
+                        ▶ {formatDurationClock(seg.startSec)}
+                      </button>
+
+                      {onUpdateSegmentText && !isBusy && !isInlineEditing && (
+                        <button
+                          type="button"
+                          className="segment-edit-btn"
+                          title={t.history.editAction}
+                          aria-label={t.history.editAction}
+                          onClick={() => {
+                            setEditingSegmentId(seg.id);
+                            setEditingSegmentDraft(seg.text);
+                          }}
+                        >
+                          ✎
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="segment-content-col">
+                      {qualityLabel && (
+                        <span className={`segment-quality-pill pill-${seg.quality}`}>
+                          {qualityLabel}
+                        </span>
+                      )}
+
+                      {isInlineEditing ? (
+                        <div className="segment-inline-editor">
+                          <textarea
+                            className="text-input segment-inline-textarea"
+                            dir="auto"
+                            rows={2}
+                            value={editingSegmentDraft}
+                            onChange={(e) => setEditingSegmentDraft(e.target.value)}
+                          />
+                          <div className="inline-actions">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={() => {
+                                if (editingSegmentDraft.trim()) {
+                                  onUpdateSegmentText?.(seg.id, editingSegmentDraft.trim());
+                                }
+                                setEditingSegmentId(null);
+                              }}
+                            >
+                              {t.history.renameSave}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setEditingSegmentId(null)}
+                            >
+                              {t.history.renameCancel}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="transcript-paragraph" dir={segDir}>
+                          <BidiParagraphContent text={seg.text} query={searchQuery} />
+                        </p>
+                      )}
+                    </div>
                   </article>
                 );
               })}

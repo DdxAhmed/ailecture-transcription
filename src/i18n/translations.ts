@@ -1,20 +1,29 @@
-import type { UiLanguage } from '../types';
+import type { AppRoute, UiLanguage } from '../types';
 
 export interface Translations {
   appName: string;
   appTagline: string;
+  skipToContent: string;
+  meta: {
+    siteTitle: string;
+    siteDescription: string;
+    routeTitles: Record<AppRoute, string>;
+  };
   nav: {
     home: string;
     transcribe: string;
     history: string;
     settings: string;
+    about: string;
     openMenu: string;
     closeMenu: string;
     apiKeyReady: string;
     apiKeyMissing: string;
     switchLang: string;
-    switchThemeLight: string;
-    switchThemeDark: string;
+    themeDark: string;
+    themeLight: string;
+    themeAuto: string;
+    themeCycleLabel: string;
   };
   home: {
     badge: string;
@@ -27,8 +36,6 @@ export interface Translations {
     recordingPermissionError: string;
     recentTitle: string;
     viewAllHistory: string;
-    noRecentTitle: string;
-    noRecentDesc: string;
     supportedFormatsTitle: string;
     supportedFormatsNote: string;
   };
@@ -49,21 +56,52 @@ export interface Translations {
     engineGroqTitle: string;
     engineGroqBadge: string;
     engineGroqDesc: string;
+    engineXaiTitle: string;
+    engineXaiBadge: string;
+    engineXaiDesc: string;
     engineOfflineTitle: string;
     engineOfflineBadge: string;
     engineOfflineDesc: string;
+    cloudModelLabel: string;
     groqKeyReadyTitle: string;
     groqKeyReadyDesc: string;
     groqKeyMissingTitle: string;
     groqKeyMissingDesc: string;
+    xaiKeyReadyTitle: string;
+    xaiKeyReadyDesc: string;
+    xaiKeyMissingTitle: string;
+    xaiKeyMissingDesc: string;
     manageKeyBtn: string;
     addKeyBtn: string;
-    offlineArabicWarning: string;
+    offlinePrivacyBanner: string;
     offlineModelLabel: string;
+    offlineConfirmTitle: string;
+    offlineConfirmBody: string;
+    offlineConfirmDownloadBtn: string;
+    offlineConfirmCancelBtn: string;
     audioLangLabel: string;
     audioLangIndependentNote: string;
+    terminologyLabel: string;
+    terminologyPlaceholder: string;
+    terminologyHint: string;
+    terminologyPresetNamePlaceholder: string;
+    savePresetBtn: string;
+    applyPresetLabel: string;
+    deletePresetAria: string;
+    audioEnhanceTitle: string;
+    normalizeLabel: string;
+    noiseReductionLabel: string;
     startBtn: string;
+    disabledReasonNoFile: string;
+    disabledReasonNoGroqKey: string;
+    disabledReasonNoXaiKey: string;
+    disabledReasonBusy: string;
     newSessionBtn: string;
+    compareBtn: string;
+    compareRunning: string;
+    compareTitle: string;
+    compareSubtitle: string;
+    compareClose: string;
   };
   processing: {
     panelTitle: string;
@@ -73,18 +111,17 @@ export interface Translations {
     statusDownloading: string;
     statusLoading: string;
     statusTranscribing: string;
-    statusFinalizing: string;
     statusDone: string;
     statusCancelled: string;
     statusError: string;
     decodingTitle: string;
-    decodingGroqNote: string;
+    decodingCloudNote: string;
     decodingOfflineNote: string;
     downloadingTitle: string;
     downloadingOnceNote: string;
     loadingTitle: string;
     loadingNote: string;
-    transcribingGroqChunk: string;
+    transcribingCloudChunk: string;
     transcribingOfflineChunk: string;
     indeterminateNote: string;
     elapsed: string;
@@ -104,10 +141,12 @@ export interface Translations {
     chunkUploading: string;
     chunkTranscribing: string;
     chunkRateLimited: string;
+    chunkFailed: string;
     chunkDone: string;
     rateLimitBanner: string;
     retryNowBtn: string;
     backendGroq: string;
+    backendXai: string;
     backendWebGpu: string;
     backendWasm: string;
     backendChecking: string;
@@ -135,8 +174,11 @@ export interface Translations {
     downloadTxt: string;
     exportBtn: string;
     exportTxt: string;
+    exportMd: string;
     exportDocx: string;
     exportPdf: string;
+    exportSrt: string;
+    exportVtt: string;
     searchPlaceholder: string;
     searchMatches: string;
     noMatches: string;
@@ -154,12 +196,20 @@ export interface Translations {
     copiedToast: string;
     copyFallbackToast: string;
     exportedTxtToast: string;
+    exportedMdToast: string;
     exportedDocxToast: string;
     exportedPdfToast: string;
+    exportedSrtToast: string;
+    exportedVttToast: string;
     clearedToast: string;
     bidiHint: string;
-    timestampsTitle: string;
     toggleTimestamps: string;
+    reviewCountBadge: string;
+    filterReviewOnly: string;
+    qualityNeedsReview: string;
+    qualityLowConfidence: string;
+    qualityPossibleSilence: string;
+    qualityDisclaimer: string;
   };
   history: {
     pageTitle: string;
@@ -167,20 +217,22 @@ export interface Translations {
     searchPlaceholder: string;
     sortNewest: string;
     sortOldest: string;
+    exportBackupBtn: string;
+    importBackupBtn: string;
+    backupExportedToast: string;
+    backupImportedToast: string;
+    backupImportError: string;
     emptyTitle: string;
     emptyDesc: string;
     emptyCta: string;
     noSearchResults: string;
-    colFile: string;
-    colDate: string;
-    colDuration: string;
-    colFormat: string;
-    colStatus: string;
-    colActions: string;
     statusCompleted: string;
     statusCancelled: string;
     openAction: string;
     editAction: string;
+    renameAction: string;
+    renameSave: string;
+    renameCancel: string;
     copyAction: string;
     exportAction: string;
     deleteAction: string;
@@ -189,15 +241,29 @@ export interface Translations {
     confirmDeleteBtn: string;
     cancelDeleteBtn: string;
     deletedToast: string;
+    renamedToast: string;
     loadError: string;
   };
   settings: {
     pageTitle: string;
     pageSubtitle: string;
-    apiSectionTitle: string;
-    apiSectionDesc: string;
+    tabs: {
+      keys: string;
+      transcription: string;
+      appearance: string;
+      data: string;
+    };
+    storageScopeLabel: string;
+    storageScopeLocal: string;
+    storageScopeSession: string;
+    storageScopeHint: string;
+    securityHonestNote: string;
+    groqSectionTitle: string;
+    groqSectionDesc: string;
+    xaiSectionTitle: string;
+    xaiSectionDesc: string;
     apiKeyLabel: string;
-    apiKeyPlaceholder: string;
+    xaiKeyLabel: string;
     showKey: string;
     hideKey: string;
     saveKeyBtn: string;
@@ -217,20 +283,25 @@ export interface Translations {
     groqStep1After: string;
     groqStep2: string;
     groqStep3: string;
-    privacyNoteTitle: string;
-    privacyNoteBody: string;
+    xaiStepsNote: string;
     prefsSectionTitle: string;
     prefsSectionDesc: string;
     defaultEngineLabel: string;
+    defaultGroqModelLabel: string;
     defaultAudioLangLabel: string;
     defaultOfflineModelLabel: string;
     timestampsPrefLabel: string;
     timestampsPrefDesc: string;
+    normalizePrefLabel: string;
+    normalizePrefDesc: string;
+    noisePrefLabel: string;
+    noisePrefDesc: string;
     appearanceSectionTitle: string;
     appearanceSectionDesc: string;
     themeLabel: string;
     themeDark: string;
     themeLight: string;
+    themeAuto: string;
     uiLangLabel: string;
     uiLangAr: string;
     uiLangEn: string;
@@ -241,6 +312,22 @@ export interface Translations {
       lg: string;
       xl: string;
     };
+    dataSectionTitle: string;
+    dataSectionDesc: string;
+    clearAllHistoryBtn: string;
+    confirmClearAllTitle: string;
+    confirmClearAllBody: string;
+    clearedAllToast: string;
+  };
+  about: {
+    pageTitle: string;
+    pageSubtitle: string;
+    roleBadge: string;
+    bioParagraph1: string;
+    bioParagraph2: string;
+    architectureTitle: string;
+    architecturePoints: string[];
+    connectTitle: string;
   };
   errors: {
     reasonLabel: string;
@@ -262,7 +349,6 @@ export interface Translations {
     greetingBadge: string;
     heading: string;
     developerCredit: string;
-    developerSubtitle: string;
     personalMessage: string;
     followHeading: string;
     getStartedBtn: string;
@@ -278,76 +364,125 @@ export interface Translations {
 export const TRANSLATIONS: Record<UiLanguage, Translations> = {
   ar: {
     appName: 'تفريغ',
-    appTagline: 'منصة تفريغ المحاضرات الصوتية',
+    appTagline: 'تفريغ المحاضرات الصوتية',
+    skipToContent: 'تخطّي إلى المحتوى الرئيسي',
+    meta: {
+      siteTitle: 'تفريغ | تفريغ سريع للمحاضرات بالعربية والإنجليزية',
+      siteDescription:
+        'تطبيق ويب يعمل بالكامل من متصفحك لتفريغ المحاضرات الصوتية بالعربية والإنجليزية والمصطلحات المختلطة باستخدام مفتاحك الشخصي.',
+      routeTitles: {
+        home: 'الرئيسية — تفريغ',
+        transcribe: 'تفريغ محاضرة — تفريغ',
+        history: 'سجل التفريغات — تفريغ',
+        settings: 'الإعدادات — تفريغ',
+        about: 'عن المطوّر DdxAhmed — تفريغ',
+      },
+    },
     nav: {
       home: 'الرئيسية',
       transcribe: 'تفريغ محاضرة',
-      history: 'سجل التفريغات',
+      history: 'السجل',
       settings: 'الإعدادات',
+      about: 'عن المطوّر',
       openMenu: 'فتح القائمة الجانبية',
       closeMenu: 'إغلاق القائمة',
-      apiKeyReady: 'مفتاح Groq مفعّل',
-      apiKeyMissing: 'أضف مفتاح Groq',
-      switchLang: 'English',
-      switchThemeLight: 'الوضع الفاتح',
-      switchThemeDark: 'الوضع الداكن',
+      apiKeyReady: 'مفتاح المزوّد جاهز',
+      apiKeyMissing: 'أضف مفتاح API',
+      switchLang: 'التبديل إلى الإنجليزية',
+      themeDark: 'الوضع الداكن',
+      themeLight: 'الوضع الفاتح',
+      themeAuto: 'تلقائي (حسب النظام)',
+      themeCycleLabel: 'تغيير سمة الألوان (الحالي: {mode})',
     },
     home: {
-      badge: 'تفريغ صوتي احترافي للعربية والإنجليزية',
-      welcomeTitle: 'حوّل تسجيلات محاضراتك إلى نص واضح ومنسّق',
+      badge: 'تفريغ سريع للمحاضرات بالعربية والإنجليزية',
+      welcomeTitle: 'حوّل تسجيلات محاضراتك إلى نص واضح ومنظّم',
       welcomeDesc:
-        'ارفع تسجيل المحاضرة أو سجّل صوتياً مباشرة للحصول على نص دقيق يحافظ على المصطلحات العربية والإنجليزية معاً، مع مشغّل صوتي ومحرر متكامل.',
+        'ارفع ملفاً صوتياً أو سجّل مباشرة من المتصفح للحصول على نص مقروء يحافظ على المصطلحات العلمية الإنجليزية وسط الشرح العربي، مع محرر ومشغّل صوتي متزامن.',
       uploadCta: 'رفع ملف صوتي',
       recordCta: 'بدء تسجيل صوتي',
       stopRecording: 'إيقاف التسجيل والمتابعة',
       recordingLive: 'جاري التسجيل الصوتي الآن...',
       recordingPermissionError:
-        'تعذّر الوصول إلى الميكروفون. امنح المتصفح صلاحية التسجيل أو ارفع ملفاً صوتياً جاهزاً.',
+        'تعذّر الوصول إلى الميكروفون. امنح المتصفح صلاحية الميكروفون أو ارفع ملفاً صوتياً جاهزاً.',
       recentTitle: 'أحدث جلسات التفريغ',
       viewAllHistory: 'عرض كل السجل',
-      noRecentTitle: 'لا توجد جلسات تفريغ سابقة بعد',
-      noRecentDesc: 'ابدأ برفع أول تسجيل لمحاضرة وستُحفظ جلساتك هنا تلقائياً للرجوع إليها في أي وقت.',
       supportedFormatsTitle: 'الصيغ الصوتية المدعومة',
       supportedFormatsNote:
-        'تُفكّ جميع هذه الصيغ محلياً في متصفحك وتُضبط على تردد 16 كيلوهرتز أحادي القناة لأعلى دقة تفريغ.',
+        'تُعالج الملفات محلياً في متصفحك بتردد 16 كيلوهرتز أحادي القناة مع موازنة مستوى الصوت دون تعديل ملفك الأصلي.',
     },
     upload: {
-      pageTitle: 'تفريغ محاضرة جديدة',
-      pageSubtitle: 'ارفع ملف التسجيل الصوتي، اختر المحرّك ولغة الصوت، ثم ابدأ التفريغ.',
-      dropTitle: 'اسحب الملف الصوتي وأفلته هنا',
-      dropSubtitle: 'أو اضغط لاختيار ملف من جهازك (MP3, WAV, M4A, AAC, OGG, FLAC, MP4)',
-      browseBtn: 'استعراض الملفات',
+      pageTitle: 'تفريغ محاضرة',
+      pageSubtitle: 'اختر ملف المحاضرة، وحدّد المزوّد ولغة التسجيل والمصطلحات العلمية، ثم ابدأ التفريغ.',
+      dropTitle: 'اسحب الملف الصوتي وأفلته هنا، أو اضغط للاختيار',
+      dropSubtitle: 'يدعم الصيغ القياسية:',
+      browseBtn: 'اختيار ملف صوتي',
       replaceBtn: 'تغيير الملف',
       removeBtn: 'إزالة',
       validationUnsupported:
-        'صيغة هذا الملف غير مدعومة. اختر ملفاً صوتياً بصيغة MP3 أو WAV أو M4A أو AAC أو OGG أو FLAC أو MP4.',
+        'صيغة هذا الملف غير مدعومة. اختر ملفاً بصيغة MP3 أو WAV أو M4A أو AAC أو OGG أو FLAC.',
       validationEmpty: 'الملف المختار فارغ (0 بايت). اختر تسجيلاً صوتياً سليماً.',
       fileMetaSize: 'الحجم',
       fileMetaFormat: 'الصيغة',
       fileMetaDuration: 'المدة',
-      engineLabel: 'محرّك التفريغ',
-      engineGroqTitle: 'الوضع السريع (Groq)',
-      engineGroqBadge: 'الافتراضي · الأسرع والأدق',
+      engineLabel: 'مزوّد التفريغ',
+      engineGroqTitle: 'Groq السحابي (الافتراضي)',
+      engineGroqBadge: 'سريع واقتصادي',
       engineGroqDesc:
-        'يستخدم whisper-large-v3-turbo عبر مفتاحك المجاني — دقة فائقة للعربية الفصحى والعامية والمصطلحات الإنجليزية.',
-      engineOfflineTitle: 'الوضع بدون إنترنت (على الجهاز)',
-      engineOfflineBadge: 'أبطأ وأقل دقة',
+        'يتصل مباشرة بواجهة Groq عبر مفتاحك الشخصي لتفريغ المحاضرات الطويلة خلال ثوانٍ.',
+      engineXaiTitle: 'xAI السحابي (اختياري)',
+      engineXaiBadge: 'توقيت كلمات وثقة',
+      engineXaiDesc:
+        'يتصل مباشرة بواجهة xAI عبر مفتاحك الشخصي ويوفر درجات ثقة لكل مقطع ودعم المصطلحات.',
+      engineOfflineTitle: 'على الجهاز بدون إنترنت',
+      engineOfflineBadge: 'خصوصية محلية 100%',
       engineOfflineDesc:
-        'يعمل محلياً بالكامل داخل المتصفح (WebGPU / WASM) دون إرسال الصوت لأي خادم.',
-      groqKeyReadyTitle: 'مفتاح Groq محفوظ في متصفحك',
-      groqKeyReadyDesc: 'يُقسَّم التسجيل تلقائياً إلى أجزاء ~4 دقائق (~7.6 م.ب) وتُرفع بالتتابع.',
-      groqKeyMissingTitle: 'مفتاح Groq المجاني غير مُضاف بعد',
-      groqKeyMissingDesc: 'أنشئ مفتاحاً مجانياً خلال دقيقة واحفظه في صفحة الإعدادات لتشغيل الوضع السريع.',
+        'يعالج الصوت داخل متصفحك دون إرساله لأي خادم — مثالي للخصوصية الكاملة، لكنه أبطأ ويتطلب تنزيل الموديل أول مرة.',
+      cloudModelLabel: 'موديل المزوّد السحابي',
+      groqKeyReadyTitle: 'مفتاح Groq جاهز في متصفحك',
+      groqKeyReadyDesc: 'تُرسل مقاطع صوتية متداخلة (~4 دقائق) مع سياق المصطلحات لضمان عدم بتر الجمل.',
+      groqKeyMissingTitle: 'مفتاح Groq غير مُضاف بعد',
+      groqKeyMissingDesc: 'أضف مفتاحك المجاني من صفحة الإعدادات لتفعيل التفريغ السحابي عبر Groq.',
+      xaiKeyReadyTitle: 'مفتاح xAI جاهز في متصفحك',
+      xaiKeyReadyDesc: 'يتصل مباشرة بنقطة نهاية xAI الرسمية مع تمرير مصطلحات المحاضرة.',
+      xaiKeyMissingTitle: 'مفتاح xAI غير مُضاف بعد',
+      xaiKeyMissingDesc: 'أدخل مفتاح xAI الخاص بك في الإعدادات أو اختر مزوّد Groq.',
       manageKeyBtn: 'إدارة المفتاح',
-      addKeyBtn: 'إضافة مفتاح Groq',
-      offlineArabicWarning:
-        'ملاحظة للعربية: موديلا whisper-tiny و whisper-base ضعيفان مع اللغة العربية؛ لذا يُنصح بـ whisper-small (الافتراضي هنا) أو استخدام الوضع السريع (Groq).',
-      offlineModelLabel: 'الموديل المحلي',
+      addKeyBtn: 'إضافة المفتاح',
+      offlinePrivacyBanner:
+        'ميزة الخصوصية الكاملة: في الوضع المحلي لا يغادر تسجيلك الصوتي جهازك مطلقاً. يوفّر whisper-small أفضل توازن للعربية على الجهاز، بينما tiny و base أسرع لكنهما أقل دقة.',
+      offlineModelLabel: 'الموديل المحلي على الجهاز',
+      offlineConfirmTitle: 'تأكيد تنزيل الموديل المحلي لأول مرة',
+      offlineConfirmBody:
+        'سيقوم المتصفح بتنزيل ملفات الموديل ({size}) لمرة واحدة وحفظها محلياً ليعمل لاحقاً بدون إنترنت. هل تود المتابعة؟',
+      offlineConfirmDownloadBtn: 'نعم، ابدأ التنزيل والتفريغ',
+      offlineConfirmCancelBtn: 'إلغاء',
       audioLangLabel: 'لغة التسجيل الصوتي',
       audioLangIndependentNote:
-        'لغة التسجيل مستقلة تماماً عن لغة الواجهة — يمكنك مثلاً تصفّح التطبيق بالعربية وتفريغ محاضرة إنجليزية.',
+        'لغة التسجيل مستقلة تماماً عن لغة الواجهة.',
+      terminologyLabel: 'مصطلحات المحاضرة (اختياري)',
+      terminologyPlaceholder:
+        'مثال: Machine Learning, Neural Networks, Supervised Learning, Pharmacokinetics',
+      terminologyHint:
+        'اكتب المصطلحات الإنجليزية أو العلمية مفصولة بفواصل لتوجيه الموديل لكتابتها بحروفها الصحيحة عبر جميع أجزاء التسجيل (ضمن سقف 224 رمزاً).',
+      terminologyPresetNamePlaceholder: 'اسم القائمة (مثل: ذكاء اصطناعي)...',
+      savePresetBtn: 'حفظ القائمة محلياً',
+      applyPresetLabel: 'قوائم المصطلحات المحفوظة:',
+      deletePresetAria: 'حذف قائمة المصطلحات',
+      audioEnhanceTitle: 'تحسين الصوت قبل التفريغ',
+      normalizeLabel: 'موازنة مستوى الصوت تلقائياً (-16 LUFS)',
+      noiseReductionLabel: 'تقليل الضجيج المنخفض والهمهمة (مرشّح لطيف)',
       startBtn: 'ابدأ التفريغ',
+      disabledReasonNoFile: 'ارفع ملفاً صوتياً أولاً لتفعيل زر البدء.',
+      disabledReasonNoGroqKey: 'أضف مفتاح Groq API الخاص بك في الإعدادات أولاً، أو اختر الوضع المحلي.',
+      disabledReasonNoXaiKey: 'أضف مفتاح xAI API الخاص بك في الإعدادات أولاً، أو اختر مزوّد Groq.',
+      disabledReasonBusy: 'توجد عملية تفريغ قيد التنفيذ حالياً.',
       newSessionBtn: 'تفريغ ملف جديد',
+      compareBtn: 'مقارنة المزوّدين (A/B)',
+      compareRunning: 'جاري تشغيل المقارنة...',
+      compareTitle: 'مقارنة نتائج المزوّدين (أول 60 ثانية)',
+      compareSubtitle: 'قارن السرعة والنص الفعلي على نفس العينة الصوتية بين الموديلات المتاحة بمفاتيحك.',
+      compareClose: 'إغلاق المقارنة',
     },
     processing: {
       panelTitle: 'حالة المعالجة',
@@ -357,52 +492,50 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       statusDownloading: 'تنزيل الموديل',
       statusLoading: 'تجهيز الموديل',
       statusTranscribing: 'جاري التفريغ',
-      statusFinalizing: 'إنهاء التفريغ',
       statusDone: 'مكتمل',
       statusCancelled: 'متوقف مؤقتاً',
-      statusError: 'فشل',
-      decodingTitle: 'جاري قراءة ومعالجة الملف الصوتي',
-      decodingGroqNote:
-        'فكّ التشفير إلى 16 كيلوهرتز أحادي القناة وتجهيز مقاطع WAV بطول ~4 دقائق (~7.6 م.ب).',
-      decodingOfflineNote: 'فكّ التشفير إلى 16 كيلوهرتز أحادي القناة لتشغيله في العامل الخلفي.',
-      downloadingTitle: 'جاري تنزيل الموديل المحلي لأول مرة',
-      downloadingOnceNote: 'يحدث هذا التنزيل مرة واحدة فقط، وبعدها يعمل الموديل دون إنترنت.',
-      loadingTitle: 'جاري تجهيز الموديل في الذاكرة',
-      loadingNote: 'قد تستغرق تهيئة الموديل بضع ثوانٍ على الهواتف دون نسبة مئوية دقيقة.',
-      transcribingGroqChunk: 'معالجة الجزء {current} من {total} عبر Groq',
-      transcribingOfflineChunk: 'تفريغ المقطع {current} من {total} على جهازك',
-      indeterminateNote: 'العملية جارية الآن — لا توجد نسبة مئوية دقيقة لهذه المرحلة.',
+      statusError: 'توقف بسبب خطأ',
+      decodingTitle: 'جاري قراءة الملف الصوتي وتهيئته',
+      decodingCloudNote: 'تحويل إلى 16 كيلوهرتز أحادي القناة وتحديد فواصل الكلام الطبيعية مع تداخل 1.5 ثانية.',
+      decodingOfflineNote: 'تحويل إلى 16 كيلوهرتز أحادي القناة لتشغيله محلياً داخل العامل الخلفي.',
+      downloadingTitle: 'جاري تنزيل الموديل المحلي',
+      downloadingOnceNote: 'يُحفظ الموديل في ذاكرة متصفحك ليعمل بدون إنترنت في الجلسات القادمة.',
+      loadingTitle: 'جاري تجهيز الموديل في ذاكرة الجهاز',
+      loadingNote: 'قد يستغرق تحميل الأوزان بضع ثوانٍ على الهواتف.',
+      transcribingCloudChunk: 'جاري معالجة الجزء {current} من {total}',
+      transcribingOfflineChunk: 'جاري معالجة الجزء {current} من {total} على الجهاز',
+      indeterminateNote: 'المعالجة جارية الآن — لا تتوفر نسبة مئوية دقيقة لهذه المرحلة.',
       elapsed: 'المنقضي',
       remaining: 'المتبقي التقديري',
-      calculating: 'جاري الحساب...',
+      calculating: 'يُحسب بعد أول جزء...',
       speed: 'السرعة',
       cancelBtn: 'إيقاف مؤقت',
       resumeBtn: 'استئناف التفريغ',
       startOverBtn: 'البدء من جديد',
       cancelledTitle: 'تم إيقاف التفريغ مؤقتاً مع حفظ النص الناتج حتى الآن',
-      cancelledDesc: 'يمكنك الاستئناف من حيث توقفت دون إعادة الأجزاء المكتملة، أو البدء من جديد.',
-      stallNotice:
-        'لا يزال العمل جارياً ولم يتجمّد التطبيق — هذا طبيعي مع الملفات الطويلة أثناء الرفع أو المعالجة.',
-      keepOpenWarning:
-        'تنبيه: أبقِ هذه الصفحة مفتوحة ولا تقفل شاشة الهاتف أثناء التفريغ لضمان عدم توقّف المعالجة.',
+      cancelledDesc: 'يمكنك الاستئناف من الجزء التالي مباشرة أو البدء من جديد.',
+      stallNotice: 'لا يزال العمل جارياً — هذا طبيعي مع التسجيلات الطويلة أثناء الرفع أو المعالجة.',
+      keepOpenWarning: 'تنبيه: أبقِ الصفحة مفتوحة ولا تقفل شاشة الهاتف أثناء التفريغ.',
       completedStepsTitle: 'الخطوات المكتملة',
       chunkLabel: 'الجزء',
       chunkPending: 'في الانتظار',
       chunkUploading: 'جاري الرفع ({pct}%)',
       chunkTranscribing: 'جاري التفريغ...',
       chunkRateLimited: 'انتظار حد الطلبات...',
+      chunkFailed: 'تعذّر — أعد المحاولة',
       chunkDone: 'مكتمل ✓',
       rateLimitBanner:
-        'تم الوصول إلى حد الطلبات المؤقت في Groq (429) — سيُعاد إرسال الجزء {chunk} تلقائياً خلال {sec} ثانية.',
+        'تم الوصول إلى حد الطلبات المؤقت (429) — سيُعاد إرسال الجزء {chunk} تلقائياً خلال {sec} ثانية.',
       retryNowBtn: 'إعادة المحاولة الآن',
       backendGroq: 'سحابة Groq',
-      backendWebGpu: 'WebGPU السريع',
-      backendWasm: 'WASM المكمّم',
+      backendXai: 'سحابة xAI',
+      backendWebGpu: 'WebGPU المحلي',
+      backendWasm: 'WASM المحلي',
       backendChecking: 'جاري الفحص...',
       modelChip: 'الموديل',
       backendChip: 'المعالج',
       webgpuFallbackNotice:
-        'تعذّر تشغيل WebGPU على هذا الجهاز، فتحوّل التطبيق تلقائياً إلى معالج WASM لضمان استقرار التفريغ.',
+        'تعذّر تشغيل WebGPU على هذا الجهاز، فتحوّل التطبيق تلقائياً إلى معالج WASM لضمان الاستقرار.',
       dismiss: 'حسناً',
     },
     player: {
@@ -412,20 +545,23 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       unmute: 'إلغاء الكتم',
       speedLabel: 'سرعة التشغيل',
       volumeLabel: 'مستوى الصوت',
-      noAudioAttached: 'ملف الصوت الأصلي غير مخزّن للجلسات القديمة — يمكنك إعادة إرفاقه للتشغيل المتزامن.',
+      noAudioAttached: 'الملف الصوتي غير محفوظ مع الجلسات السابقة — أرفق الملف الصوتي للاستماع المتزامن.',
       attachAudioBtn: 'إرفاق الملف الصوتي',
-      seekToTimestamp: 'الانتقال إلى {time} في التسجيل',
+      seekToTimestamp: 'الانتقال إلى التوقيت {time}',
     },
     editor: {
       titlePlaceholder: 'عنوان المحاضرة...',
-      readMode: 'وضع القراءة',
-      editMode: 'وضع التحرير',
+      readMode: 'وضع القراءة والمراجعة',
+      editMode: 'وضع التحرير النصي',
       copyAll: 'نسخ الكل',
       downloadTxt: 'تنزيل TXT',
       exportBtn: 'تصدير',
       exportTxt: 'ملف نصي (.txt)',
+      exportMd: 'ملف Markdown (.md)',
       exportDocx: 'مستند Word (.docx)',
-      exportPdf: 'مستند PDF للطباعة (.pdf)',
+      exportPdf: 'طباعة / حفظ PDF (.pdf)',
+      exportSrt: 'ملف ترجمة (.srt)',
+      exportVtt: 'ملف WebVTT (.vtt)',
       searchPlaceholder: 'ابحث داخل النص...',
       searchMatches: '{count} نتيجة',
       noMatches: 'لا نتائج',
@@ -434,60 +570,86 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       undo: 'تراجع',
       redo: 'إعادة',
       clearBtn: 'مسح النص',
-      savedAuto: 'محفوظ تلقائياً',
+      savedAuto: 'محفوظ محلياً',
       saving: 'جاري الحفظ...',
-      unsaved: 'تغييرات غير محفوظة',
-      liveStreaming: 'يُكتب النص مباشرةً...',
+      unsaved: 'غير محفوظ',
+      liveStreaming: 'يتدفق النص مباشرةً...',
       wordsUnit: 'كلمة',
-      emptyPlaceholder: 'سيظهر نص المحاضرة المنسّق هنا بمجرّد بدء التفريغ...',
+      emptyPlaceholder: 'سيظهر نص المحاضرة المنسّق هنا فور بدء التفريغ...',
       copiedToast: 'تم نسخ النص بالكامل إلى الحافظة.',
       copyFallbackToast: 'حدّد النص وانسخه يدوياً من المتصفح.',
       exportedTxtToast: 'تم تنزيل ملف TXT بصيغة UTF-8.',
+      exportedMdToast: 'تم تنزيل ملف Markdown (.md).',
       exportedDocxToast: 'تم إنشاء وتنزيل مستند Word (.docx).',
-      exportedPdfToast: 'تم فتح نافذة حفظ PDF — اختر «حفظ كملف PDF».',
+      exportedPdfToast: 'تم تجهيز نافذة الطباعة لحفظ ملف PDF.',
+      exportedSrtToast: 'تم تنزيل ملف التوقيت (.srt).',
+      exportedVttToast: 'تم تنزيل ملف التوقيت (.vtt).',
       clearedToast: 'تم مسح نص المحاضرة.',
-      bidiHint: 'معالجة ذكية تلقائية للنصوص المختلطة (عربي + إنجليزي)',
-      timestampsTitle: 'المقاطع الزمنية',
-      toggleTimestamps: 'عرض التوقيت',
+      bidiHint: 'عزل ثنائي الاتجاه للمصطلحات الإنجليزية داخل الجمل العربية',
+      toggleTimestamps: 'التوقيت',
+      reviewCountBadge: '{count} للمراجعة',
+      filterReviewOnly: 'عرض المقاطع المشكوك فيها فقط',
+      qualityNeedsReview: 'يُفضّل مراجعته',
+      qualityLowConfidence: 'ثقة منخفضة — راجع بالاستماع',
+      qualityPossibleSilence: 'احتمال صمت أو ضوضاء خلفية',
+      qualityDisclaimer:
+        'مؤشرات المراجعة تعكس درجة تردّد الموديل الصوتي؛ اضغط التوقيت للاستماع والتحقق قبل التعديل.',
     },
     history: {
       pageTitle: 'سجل التفريغات',
-      pageSubtitle: 'ارجع إلى جلسات التفريغ السابقة، عدّلها، انسخها أو صدّرها في أي وقت.',
-      searchPlaceholder: 'ابحث باسم المحاضرة أو بكلمة داخل النص...',
+      pageSubtitle: 'تصفّح جلساتك المحفوظة محلياً، أعد تسميتها، صدّرها أو خذ نسخة احتياطية منها.',
+      searchPlaceholder: 'ابحث بعنوان المحاضرة أو بمحتوى النص...',
       sortNewest: 'الأحدث أولاً',
       sortOldest: 'الأقدم أولاً',
-      emptyTitle: 'سجل التفريغات فارغ حالياً',
-      emptyDesc: 'كل محاضرة تقوم بتفريغها تُحفظ تلقائياً هنا في متصفحك.',
-      emptyCta: 'ابدأ أول تفريغ الآن',
-      noSearchResults: 'لا توجد جلسات تطابق عبارة البحث.',
-      colFile: 'المحاضرة / الملف',
-      colDate: 'التاريخ',
-      colDuration: 'المدة',
-      colFormat: 'الصيغة',
-      colStatus: 'الحالة',
-      colActions: 'الإجراءات',
+      exportBackupBtn: 'تصدير نسخة احتياطية (JSON)',
+      importBackupBtn: 'استيراد نسخة (JSON)',
+      backupExportedToast: 'تم تنزيل النسخة الاحتياطية للسجل (بدون مفاتيح API).',
+      backupImportedToast: 'تم استيراد ودمج {count} جلسة بنجاح.',
+      backupImportError: 'ملف النسخة الاحتياطية غير صالح.',
+      emptyTitle: 'لا توجد جلسات محفوظة في السجل بعد',
+      emptyDesc: 'تُحفظ جميع المحاضرات التي تقوم بتفريغها محلياً في متصفحك للرجوع إليها لاحقاً.',
+      emptyCta: 'ابدأ تفريغ محاضرة',
+      noSearchResults: 'لا توجد جلسات تطابق بحثك.',
       statusCompleted: 'مكتمل',
       statusCancelled: 'جزئي',
       openAction: 'فتح',
       editAction: 'تحرير',
+      renameAction: 'تسمية',
+      renameSave: 'حفظ',
+      renameCancel: 'إلغاء',
       copyAction: 'نسخ',
       exportAction: 'تصدير',
       deleteAction: 'حذف',
-      confirmDeleteTitle: 'تأكيد حذف التفريغ',
-      confirmDeleteBody: 'هل أنت متأكد من حذف جلسة «{title}»؟ لا يمكن التراجع عن هذا الإجراء.',
+      confirmDeleteTitle: 'تأكيد حذف الجلسة',
+      confirmDeleteBody: 'هل أنت متأكد من حذف «{title}» نهائياً من متصفحك؟',
       confirmDeleteBtn: 'نعم، احذف الجلسة',
       cancelDeleteBtn: 'إلغاء',
-      deletedToast: 'تم حذف الجلسة من السجل.',
-      loadError: 'تعذّر قراءة السجل من ذاكرة المتصفح.',
+      deletedToast: 'تم حذف الجلسة.',
+      renamedToast: 'تم تحديث عنوان المحاضرة.',
+      loadError: 'تعذّر قراءة السجل من تخزين المتصفح.',
     },
     settings: {
       pageTitle: 'الإعدادات',
-      pageSubtitle: 'اضبط مفتاح Groq API، وتفضيلات التفريغ، ومظهر الواجهة.',
-      apiSectionTitle: 'إعداد مفتاح Groq API',
-      apiSectionDesc:
-        'يُستخدم مفتاحك الشخصي للاتصال المباشر بخدمة Groq لتفريغ المحاضرات بسرعة فائقة ودقة عالية.',
+      pageSubtitle: 'أدِر مفاتيح المزوّدين (BYOK)، وتفضيلات التفريغ، والمظهر، وبياناتك المحلية.',
+      tabs: {
+        keys: 'مفاتيح API',
+        transcription: 'التفريغ والصوت',
+        appearance: 'المظهر واللغة',
+        data: 'البيانات المحلية',
+      },
+      storageScopeLabel: 'طريقة حفظ المفاتيح في المتصفح',
+      storageScopeLocal: 'دائم على هذا المتصفح (localStorage)',
+      storageScopeSession: 'مؤقت حتى إغلاق التبويب فقط (sessionStorage)',
+      storageScopeHint:
+        'يُمسح sessionStorage تلقائياً فور إغلاق تبويب المتصفح، وهو أنسب للأجهزة المشتركة.',
+      securityHonestNote:
+        'شفافية الأمان والفوترة: يعمل التطبيق بالكامل من متصفحك دون خادم وسيط؛ تُرسل الطلبات مباشرةً من متصفحك إلى المزوّد المختار بمفتاحك الشخصي وتخضع لسياسة وحصة حسابك لديه. تجنّب إدخال مفتاحك على أجهزة غير موثوقة أو مع إضافات متصفح مجهولة.',
+      groqSectionTitle: 'مفتاح Groq API (الافتراضي)',
+      groqSectionDesc: 'يدعم موديلَي whisper-large-v3-turbo الاقتصادي و whisper-large-v3 عالي الدقة.',
+      xaiSectionTitle: 'مفتاح xAI API (اختياري)',
+      xaiSectionDesc: 'لتشغيل موديل grok-voice-transcribe-2.0 مباشرة عبر api.x.ai.',
       apiKeyLabel: 'مفتاح Groq API',
-      apiKeyPlaceholder: 'gsk_...',
+      xaiKeyLabel: 'مفتاح xAI API',
       showKey: 'إظهار',
       hideKey: 'إخفاء',
       saveKeyBtn: 'حفظ المفتاح',
@@ -495,206 +657,279 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       deleteKeyBtn: 'حذف المفتاح',
       testConnBtn: 'اختبار الاتصال',
       testingConn: 'جاري الاختبار...',
-      testConnSuccess: 'الاتصال بخادم Groq ناجح والمفتاح صالح ✓',
-      testConnInvalid: 'المفتاح غير صالح أو منتهي الصلاحية (401). تحقّق منه وأعد المحاولة.',
-      testConnFailed: 'تعذّر الوصول إلى خادم Groq (انقطاع شبكة أو حجب CORS من المتصفح).',
-      savedKeyLabel: 'المفتاح المحفوظ حالياً',
-      keySavedToast: 'تم حفظ مفتاح Groq في متصفحك بنجاح.',
-      keyDeletedToast: 'تم حذف مفتاح Groq من جهازك.',
-      keyEmptyError: 'الصق مفتاح Groq API أولاً قبل الحفظ.',
-      groqStepsTitle: 'خطوات إنشاء مفتاح مجاني من Groq',
-      groqStep1Before: 'افتح صفحة المفاتيح في Groq عبر',
-      groqStep1After: 'وسجّل الدخول مجاناً بحساب Google أو GitHub.',
-      groqStep2: 'اضغط Create API Key، اختر اسماً (مثل tafreegh) وانسخ المفتاح الذي يبدأ بـ gsk_.',
-      groqStep3: 'الصق المفتاح في الحقل أدناه ثم اضغط «حفظ المفتاح» واختبر الاتصال.',
-      privacyNoteTitle: 'الخصوصية وتخزين المفتاح',
-      privacyNoteBody:
-        'يُحفظ المفتاح في localStorage داخل متصفحك فقط ولا يُضمَّن أبداً في الشيفرة أو يُرسل لخادم وسيط. في الوضع السريع تُرسل مقاطع الصوت إلى خادم Groq للتفريغ؛ وفي الوضع بدون إنترنت يبقى الصوت 100% على جهازك.',
-      prefsSectionTitle: 'تفضيلات التفريغ',
-      prefsSectionDesc: 'اختر المحرّك الافتراضي ولغة التسجيل الصوتي وخيارات التوقيت.',
-      defaultEngineLabel: 'محرّك التفريغ الافتراضي',
-      defaultAudioLangLabel: 'لغة التسجيل الصوتي الافتراضية',
-      defaultOfflineModelLabel: 'الموديل الافتراضي للوضع بدون إنترنت',
-      timestampsPrefLabel: 'تضمين الطوابع الزمنية للمقاطع',
-      timestampsPrefDesc:
-        'عند تفعيلها يُرجع Groq والوضع المحلي توقيت كل جملة لتتمكّن من النقر على أي توقيت والانتقال إليه في مشغّل الصوت.',
-      appearanceSectionTitle: 'المظهر واللغة',
-      appearanceSectionDesc: 'تحكّم في المظهر ولغة الواجهة وحجم خط النص المفرَّغ.',
-      themeLabel: 'سمة الواجهة',
+      testConnSuccess: 'الاتصال ناجح والمفتاح صالح ✓',
+      testConnInvalid: 'المفتاح مرفوض (401). تحقّق منه وأعد المحاولة.',
+      testConnFailed: 'تعذّر الوصول إلى خادم المزوّد (انقطاع شبكة أو حجب CORS).',
+      savedKeyLabel: 'المفتاح المحفوظ',
+      keySavedToast: 'تم حفظ المفتاح محلياً.',
+      keyDeletedToast: 'تم حذف المفتاح من المتصفح.',
+      keyEmptyError: 'أدخل المفتاح أولاً قبل الحفظ.',
+      groqStepsTitle: 'إنشاء مفتاح Groq مجاني',
+      groqStep1Before: 'افتح لوحة Groq عبر',
+      groqStep1After: 'وسجّل الدخول بحسابك.',
+      groqStep2: 'اضغط Create API Key وانسخ المفتاح الذي يبدأ بـ gsk_.',
+      groqStep3: 'الصقه أدناه واضغط «حفظ المفتاح» ثم «اختبار الاتصال».',
+      xaiStepsNote: 'للحصول على مفتاح xAI افتح console.x.ai وأنشئ مفتاح API بصلاحية الوصول لنقطة نهاية الصوت.',
+      prefsSectionTitle: 'تفضيلات التفريغ ومعالجة الصوت',
+      prefsSectionDesc: 'اضبط الخيارات الافتراضية لجلسات التفريغ الجديدة.',
+      defaultEngineLabel: 'المزوّد الافتراضي',
+      defaultGroqModelLabel: 'موديل Groq الافتراضي',
+      defaultAudioLangLabel: 'وضع لغة التسجيل الافتراضي',
+      defaultOfflineModelLabel: 'الموديل المحلي الافتراضي (بدون إنترنت)',
+      timestampsPrefLabel: 'تضمين الطوابع الزمنية ومؤشرات الجودة',
+      timestampsPrefDesc: 'يطلب بيانات المقاطع التفصيلية لتمييز المقاطع المشكوك فيها والانتقال بالصوت.',
+      normalizePrefLabel: 'موازنة مستوى الصوت تلقائياً (-16 LUFS)',
+      normalizePrefDesc: 'يرفع الصوت المنخفض في قاعات المحاضرات بلطف دون تشويه.',
+      noisePrefLabel: 'مرشّح تقليل الضوضاء المنخفضة (اختياري)',
+      noisePrefDesc: 'يزيل طنين التكييف والاهتزازات تحت 85 هرتز دون المساس بوضوح الحروف.',
+      appearanceSectionTitle: 'المظهر واللغة والخطوط',
+      appearanceSectionDesc: 'خصّص سمة الألوان ولغة الواجهة وحجم خط المحرر.',
+      themeLabel: 'سمة الألوان',
       themeDark: 'داكن (الافتراضي)',
       themeLight: 'فاتح',
+      themeAuto: 'تلقائي حسب جهازك',
       uiLangLabel: 'لغة الواجهة',
       uiLangAr: 'العربية (RTL)',
       uiLangEn: 'English (LTR)',
-      fontSizeLabel: 'حجم خط النص المفرَّغ',
+      fontSizeLabel: 'حجم خط المحرر الافتراضي',
       fontSizes: {
-        sm: 'صغير',
-        md: 'متوسط',
-        lg: 'كبير',
-        xl: 'كبير جداً',
+        sm: 'صغير (16px)',
+        md: 'مريح — الافتراضي (18px)',
+        lg: 'كبير (20px)',
+        xl: 'كبير جداً (23px)',
       },
+      dataSectionTitle: 'إدارة البيانات المحلية والنسخ الاحتياطي',
+      dataSectionDesc: 'جميع بياناتك محفوظة محلياً في متصفحك فقط دون أي سحابة خارجية.',
+      clearAllHistoryBtn: 'مسح كل سجل التفريغات المحفوظ',
+      confirmClearAllTitle: 'مسح السجل المحلي بالكامل؟',
+      confirmClearAllBody:
+        'سيؤدي هذا الإجراء إلى حذف جميع جلسات التفريغ المحفوظة في هذا المتصفح نهائياً. يُنصح بتصدير نسخة احتياطية JSON أولاً.',
+      clearedAllToast: 'تم مسح السجل المحلي بالكامل.',
+    },
+    about: {
+      pageTitle: 'عن المطوّر — DdxAhmed',
+      pageSubtitle: 'قصّة بناء منصة «تفريغ» ومبادئ الخصوصية المعمارية التي تقوم عليها.',
+      roleBadge: 'تطوير وهندسة الواجهة — DdxAhmed',
+      bioParagraph1:
+        'طوّر DdxAhmed تطبيق «تفريغ» لمساعدة الطلاب والباحثين على تحويل تسجيلات المحاضرات الطويلة إلى نصوص عربية وإنجليزية منسّقة وسهلة المراجعة دون عناء النسخ اليدوي.',
+      bioParagraph2:
+        'صُمّم التطبيق ليعمل بالكامل من جهة العميل (Client-Side Only) بنظام أحضِر مفتاحك الخاص (BYOK) أو الوضع المحلي على الجهاز، بحيث تبقى ملفاتك ومفاتيحك تحت سيطرتك المباشرة دون خوادم وسيطة أو حسابات إجبارية.',
+      architectureTitle: 'المبادئ التقنية للتطبيق',
+      architecturePoints: [
+        'تطبيق ثابت يعمل 100% في المتصفح دون قواعد بيانات سحابية أو خوادم وسيطة.',
+        'معالجة دقيقة للمحاضرات المختلطة بين العربية والمصطلحات العلمية الإنجليزية.',
+        'مؤشرات مراجعة ذكية للمقاطع منخفضة الثقة مع مشغّل صوتي متزامن.',
+        'تصدير مباشر إلى TXT و Word (DOCX) و PDF و Markdown و SRT و VTT.',
+      ],
+      connectTitle: 'تواصل وتابع DdxAhmed على المنصات الرسمية',
     },
     errors: {
       reasonLabel: 'السبب المحتمل',
       fixLabel: 'الحل المقترح',
       retryBtn: 'إعادة المحاولة',
-      openSettingsBtn: 'فتح إعدادات مفتاح Groq',
+      openSettingsBtn: 'فتح إعدادات المفاتيح',
       switchOfflineBtn: 'التحويل إلى الوضع بدون إنترنت',
       copyTechBtn: 'نسخ التفاصيل التقنية',
       copiedTechBtn: 'تم النسخ ✓',
     },
     installHint: {
-      textBefore: 'لتثبيت تفريغ على شاشة آيفون: اضغط زر',
-      share: 'مشاركة (Share)',
-      middle: 'ثم اختر',
+      textBefore: 'لتثبيت التطبيق على آيفون: اضغط أيقونة',
+      share: 'مشاركة',
+      middle: 'في شريط Safari ثم اختر',
       addHome: 'إضافة إلى الشاشة الرئيسية',
       dismiss: 'إخفاء',
     },
     welcomeModal: {
-      greetingBadge: 'أهلاً بك في تفريغ',
-      heading: 'تم تطوير هذا التطبيق بواسطة أحمد',
-      developerCredit: 'Created with ❤️ by Ahmed · صُنع بشغف لتسهيل المذاكرة',
-      developerSubtitle: 'تم تطوير هذا التطبيق بواسطة أحمد',
+      greetingBadge: 'مرحباً بك للمرة الأولى',
+      heading: 'تم تطوير هذا التطبيق بواسطة DdxAhmed',
+      developerCredit: 'مبادرة تقنية لتسهيل تفريغ المحاضرات الدراسية',
       personalMessage:
-        'طوّرت هذا التطبيق ليجعل تفريغ المحاضرات والتسجيلات الصوتية أسرع وأسهل، مع الحفاظ على الكلمات العربية والمصطلحات الإنجليزية بوضوح دون تعقيد.',
+        'صُمّمت هذه الأداة لتجعل تحويل تسجيلات المحاضرات إلى نصوص عربية وإنجليزية واضحة أمراً سريعاً ومباشراً من متصفحك، مع الحفاظ على خصوصيتك ومصطلحاتك العلمية.',
       followHeading: 'تابعني على منصات التواصل',
       getStartedBtn: 'ابدأ الاستخدام',
       closeAria: 'إغلاق نافذة الترحيب',
     },
     footer: {
-      developedWithLove: 'تم التطوير بـ ❤️ بواسطة أحمد',
+      developedWithLove: 'تم التطوير بواسطة DdxAhmed',
       aboutDeveloper: 'عن المطوّر',
       copyright: 'جميع الحقوق محفوظة',
     },
   },
   en: {
     appName: 'Tafreegh',
-    appTagline: 'AI Lecture Transcription Workspace',
+    appTagline: 'Lecture Transcription Workspace',
+    skipToContent: 'Skip to main content',
+    meta: {
+      siteTitle: 'Tafreegh | Fast Lecture Transcription in Arabic and English',
+      siteDescription:
+        'Client-side BYOK web app for fast lecture transcription in Arabic, English, and mixed code-switching.',
+      routeTitles: {
+        home: 'Home — Tafreegh',
+        transcribe: 'Transcribe Lecture — Tafreegh',
+        history: 'Transcription History — Tafreegh',
+        settings: 'Settings — Tafreegh',
+        about: 'About DdxAhmed — Tafreegh',
+      },
+    },
     nav: {
       home: 'Home',
       transcribe: 'Transcribe',
       history: 'History',
       settings: 'Settings',
+      about: 'About',
       openMenu: 'Open navigation menu',
       closeMenu: 'Close menu',
-      apiKeyReady: 'Groq Key Active',
-      apiKeyMissing: 'Add Groq Key',
-      switchLang: 'العربية',
-      switchThemeLight: 'Light mode',
-      switchThemeDark: 'Dark mode',
+      apiKeyReady: 'API Key Active',
+      apiKeyMissing: 'Add API Key',
+      switchLang: 'Switch to Arabic',
+      themeDark: 'Dark theme',
+      themeLight: 'Light theme',
+      themeAuto: 'Auto (System)',
+      themeCycleLabel: 'Switch color theme (Current: {mode})',
     },
     home: {
-      badge: 'High-accuracy Arabic & English lecture transcription',
-      welcomeTitle: 'Turn lecture recordings into clean, readable transcripts',
+      badge: 'Fast lecture transcription in Arabic and English',
+      welcomeTitle: 'Turn lecture recordings into clean, structured transcripts',
       welcomeDesc:
-        'Upload an audio recording or record directly in the browser to get accurate, properly formatted transcripts that preserve mixed Arabic and English terminology.',
+        'Upload an audio file or record in your browser to get readable transcripts that preserve Arabic speech alongside English technical terminology, paired with a synchronized player and editor.',
       uploadCta: 'Upload Audio',
       recordCta: 'Start Recording',
       stopRecording: 'Stop & Use Recording',
       recordingLive: 'Recording audio live...',
       recordingPermissionError:
-        'Could not access the microphone. Allow microphone permission or upload an audio file instead.',
+        'Could not access the microphone. Grant microphone permission or upload an existing audio file.',
       recentTitle: 'Recent Transcriptions',
       viewAllHistory: 'View all history',
-      noRecentTitle: 'No transcription sessions yet',
-      noRecentDesc: 'Upload your first lecture recording and your completed transcripts will appear here automatically.',
       supportedFormatsTitle: 'Supported Audio Formats',
       supportedFormatsNote:
-        'Decoded client-side at 16 kHz mono for optimal Whisper speech recognition accuracy.',
+        'Decoded locally at 16 kHz mono with optional loudness conditioning without modifying your original file.',
     },
     upload: {
-      pageTitle: 'New Transcription',
-      pageSubtitle: 'Upload your lecture audio, choose your engine and spoken language, and start.',
-      dropTitle: 'Drag and drop your audio file here',
-      dropSubtitle: 'Or click to browse files (MP3, WAV, M4A, AAC, OGG, FLAC, MP4)',
-      browseBtn: 'Browse Files',
+      pageTitle: 'Transcribe Lecture',
+      pageSubtitle: 'Select an audio recording, choose your provider, spoken language mode, and custom terms.',
+      dropTitle: 'Drag and drop your audio file here, or click to select',
+      dropSubtitle: 'Supported standard formats:',
+      browseBtn: 'Select Audio File',
       replaceBtn: 'Replace File',
       removeBtn: 'Remove',
       validationUnsupported:
-        'Unsupported file format. Please choose an MP3, WAV, M4A, AAC, OGG, FLAC, or MP4 audio file.',
-      validationEmpty: 'The selected file is empty (0 bytes). Please choose a valid audio recording.',
+        'Unsupported format. Please select an MP3, WAV, M4A, AAC, OGG, or FLAC audio file.',
+      validationEmpty: 'The selected file is empty (0 bytes). Please choose a valid recording.',
       fileMetaSize: 'Size',
       fileMetaFormat: 'Format',
       fileMetaDuration: 'Duration',
-      engineLabel: 'Transcription Engine',
-      engineGroqTitle: 'Fast Mode (Groq)',
-      engineGroqBadge: 'Default · Fastest & Most Accurate',
+      engineLabel: 'Transcription Provider',
+      engineGroqTitle: 'Groq Cloud (Default)',
+      engineGroqBadge: 'Fast & Economical',
       engineGroqDesc:
-        'Powered by whisper-large-v3-turbo with your free API key — ideal for Arabic, dialects, and mixed technical terms.',
-      engineOfflineTitle: 'Offline Mode (On-Device)',
-      engineOfflineBadge: 'Slower & Less Accurate',
+        'Direct browser requests to Groq using your own API key — fast turnaround on long lectures.',
+      engineXaiTitle: 'xAI Cloud (Optional)',
+      engineXaiBadge: 'Word Confidence',
+      engineXaiDesc:
+        'Direct browser requests to api.x.ai with word-level confidence scores and keyterm biasing.',
+      engineOfflineTitle: 'Offline On-Device',
+      engineOfflineBadge: '100% Local Privacy',
       engineOfflineDesc:
-        'Runs 100% locally in your browser (WebGPU / WASM) without uploading audio anywhere.',
-      groqKeyReadyTitle: 'Groq API key saved in this browser',
-      groqKeyReadyDesc: 'Audio is split into ~4-minute WAV chunks (~7.6 MB) and uploaded sequentially.',
-      groqKeyMissingTitle: 'Groq API key not configured yet',
-      groqKeyMissingDesc: 'Create a free key in one minute and save it in Settings to use Fast Mode.',
+        'Runs locally inside your browser via WebGPU/WASM without uploading audio — private, slower, requires one-time model download.',
+      cloudModelLabel: 'Cloud Model',
+      groqKeyReadyTitle: 'Groq API key ready in browser',
+      groqKeyReadyDesc: 'Uses speech-aligned ~4-minute chunks with 1.5s overlap and terminology prompt context.',
+      groqKeyMissingTitle: 'Groq API key required',
+      groqKeyMissingDesc: 'Add your personal Groq key in Settings to transcribe with Groq.',
+      xaiKeyReadyTitle: 'xAI API key ready in browser',
+      xaiKeyReadyDesc: 'Sends direct multipart requests to api.x.ai/v1/stt with your terminology hints.',
+      xaiKeyMissingTitle: 'xAI API key required',
+      xaiKeyMissingDesc: 'Add your xAI key in Settings or switch back to Groq.',
       manageKeyBtn: 'Manage Key',
-      addKeyBtn: 'Add Groq Key',
-      offlineArabicWarning:
-        'Arabic accuracy note: whisper-tiny and whisper-base are poor for Arabic. Use whisper-small (default here) or switch to Fast Mode (Groq) for best results.',
-      offlineModelLabel: 'On-Device Model',
-      audioLangLabel: 'Audio Spoken Language',
+      addKeyBtn: 'Add Key',
+      offlinePrivacyBanner:
+        'Privacy benefit: In Offline Mode your audio never leaves your device. Use whisper-small for usable Arabic results; tiny and base are faster but struggle with Arabic.',
+      offlineModelLabel: 'On-Device Whisper Model',
+      offlineConfirmTitle: 'Confirm One-Time Model Download',
+      offlineConfirmBody:
+        'Your browser will download the selected local model ({size}) once and cache it for future offline use. Continue?',
+      offlineConfirmDownloadBtn: 'Download & Start',
+      offlineConfirmCancelBtn: 'Cancel',
+      audioLangLabel: 'Recording Language Mode',
       audioLangIndependentNote:
-        'Independent of the interface language — e.g. use English UI while transcribing an Arabic lecture.',
+        'Recording language is independent of the UI language.',
+      terminologyLabel: 'Lecture Terminology (Optional)',
+      terminologyPlaceholder:
+        'e.g. Machine Learning, Neural Networks, Supervised Learning, Database Management Systems',
+      terminologyHint:
+        'Enter comma-separated technical vocabulary to bias spelling across chunks (automatically capped within Whisper’s 224-token prompt limit).',
+      terminologyPresetNamePlaceholder: 'Preset name (e.g. CS 101)...',
+      savePresetBtn: 'Save Preset Locally',
+      applyPresetLabel: 'Saved terminology sets:',
+      deletePresetAria: 'Delete terminology preset',
+      audioEnhanceTitle: 'Audio Conditioning',
+      normalizeLabel: 'Loudness normalization (~-16 LUFS target)',
+      noiseReductionLabel: 'Gentle low-rumble filter (optional)',
       startBtn: 'Start Transcription',
+      disabledReasonNoFile: 'Upload an audio file first to enable Start Transcription.',
+      disabledReasonNoGroqKey: 'Add your Groq API key in Settings first, or select Offline Mode.',
+      disabledReasonNoXaiKey: 'Add your xAI API key in Settings first, or select Groq.',
+      disabledReasonBusy: 'A transcription job is currently running.',
       newSessionBtn: 'Transcribe Another File',
+      compareBtn: 'Compare Providers (A/B)',
+      compareRunning: 'Running comparison...',
+      compareTitle: 'Provider A/B Comparison (First 60s Sample)',
+      compareSubtitle: 'Compare actual turnaround time, word count, and term preservation side by side.',
+      compareClose: 'Close Comparison',
     },
     processing: {
       panelTitle: 'Processing Status',
       statusIdle: 'Waiting',
-      statusFileSelected: 'Ready to Start',
+      statusFileSelected: 'Ready',
       statusDecoding: 'Processing Audio',
       statusDownloading: 'Downloading Model',
       statusLoading: 'Loading Model',
       statusTranscribing: 'Transcribing',
-      statusFinalizing: 'Finalizing',
       statusDone: 'Completed',
       statusCancelled: 'Paused',
-      statusError: 'Failed',
-      decodingTitle: 'Decoding & preparing audio file',
-      decodingGroqNote:
-        'Converting to 16 kHz mono and preparing ~4-minute WAV chunks (~7.6 MB each).',
-      decodingOfflineNote: 'Converting to 16 kHz mono Float32 for the local Web Worker.',
-      downloadingTitle: 'Downloading on-device model (first use only)',
-      downloadingOnceNote: 'Cached in your browser after first download so future runs work offline.',
-      loadingTitle: 'Loading model into memory',
-      loadingNote: 'Initializing model weights can take several seconds on mobile devices.',
-      transcribingGroqChunk: 'Processing part {current} of {total} via Groq',
-      transcribingOfflineChunk: 'Transcribing segment {current} of {total} on device',
-      indeterminateNote: 'Working — exact percentage is not reported during this step.',
+      statusError: 'Stopped on Error',
+      decodingTitle: 'Decoding and conditioning audio',
+      decodingCloudNote: 'Resampling to 16 kHz mono and locating natural speech boundaries with 1.5s overlap.',
+      decodingOfflineNote: 'Resampling to 16 kHz mono Float32 for local worker execution.',
+      downloadingTitle: 'Downloading on-device model',
+      downloadingOnceNote: 'Cached locally in your browser so future sessions run offline.',
+      loadingTitle: 'Loading model into device memory',
+      loadingNote: 'Initializing weights can take several seconds on mobile devices.',
+      transcribingCloudChunk: 'Processing chunk {current} of {total}',
+      transcribingOfflineChunk: 'Processing chunk {current} of {total} on device',
+      indeterminateNote: 'Working — exact percentage is unavailable during this step.',
       elapsed: 'Elapsed',
       remaining: 'Est. remaining',
-      calculating: 'Calculating...',
+      calculating: 'Calculating after first chunk...',
       speed: 'Speed',
       cancelBtn: 'Pause / Cancel',
       resumeBtn: 'Resume Transcription',
       startOverBtn: 'Start Over',
-      cancelledTitle: 'Transcription paused — partial transcript preserved',
-      cancelledDesc: 'Resume right where you left off without redoing completed chunks, or start over.',
-      stallNotice:
-        'Still working — this is normal for long files while uploading or running inference.',
-      keepOpenWarning:
-        'Keep this tab open and avoid locking your phone screen while transcribing.',
+      cancelledTitle: 'Transcription paused — completed text preserved',
+      cancelledDesc: 'Resume from the next remaining chunk or start over.',
+      stallNotice: 'Still working — this is normal for long files while uploading or running inference.',
+      keepOpenWarning: 'Keep this tab open and avoid locking your phone screen while transcribing.',
       completedStepsTitle: 'Completed Steps',
-      chunkLabel: 'Part',
+      chunkLabel: 'Chunk',
       chunkPending: 'Queued',
       chunkUploading: 'Uploading ({pct}%)',
       chunkTranscribing: 'Transcribing...',
-      chunkRateLimited: 'Waiting on rate limit...',
+      chunkRateLimited: 'Rate-limit wait...',
+      chunkFailed: 'Failed — retry available',
       chunkDone: 'Done ✓',
       rateLimitBanner:
-        'Groq rate limit reached (429) — automatically retrying part {chunk} in {sec}s.',
+        'Rate limit reached (429) — automatically retrying chunk {chunk} in {sec}s.',
       retryNowBtn: 'Retry Now',
       backendGroq: 'Groq Cloud',
-      backendWebGpu: 'WebGPU',
-      backendWasm: 'WASM (Quantized)',
+      backendXai: 'xAI Cloud',
+      backendWebGpu: 'Local WebGPU',
+      backendWasm: 'Local WASM',
       backendChecking: 'Detecting...',
       modelChip: 'Model',
       backendChip: 'Backend',
       webgpuFallbackNotice:
-        'WebGPU was unavailable or failed on this device, so the app fell back to quantized WASM automatically.',
-      dismiss: 'Got it',
+        'WebGPU was unavailable or failed on this device; fell back automatically to quantized WASM.',
+      dismiss: 'Dismiss',
     },
     player: {
       play: 'Play',
@@ -703,21 +938,24 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       unmute: 'Unmute',
       speedLabel: 'Playback speed',
       volumeLabel: 'Volume',
-      noAudioAttached: 'Audio file is not stored for past sessions — re-attach the file to play along.',
+      noAudioAttached: 'Original audio is not stored for past sessions — re-attach the file to listen along.',
       attachAudioBtn: 'Attach Audio',
       seekToTimestamp: 'Jump to {time}',
     },
     editor: {
       titlePlaceholder: 'Lecture title...',
-      readMode: 'Read View',
-      editMode: 'Edit Mode',
+      readMode: 'Read & Review',
+      editMode: 'Edit Text',
       copyAll: 'Copy All',
       downloadTxt: 'Download TXT',
       exportBtn: 'Export',
       exportTxt: 'Plain Text (.txt)',
+      exportMd: 'Markdown (.md)',
       exportDocx: 'Word Document (.docx)',
       exportPdf: 'Print / Save PDF (.pdf)',
-      searchPlaceholder: 'Search inside transcript...',
+      exportSrt: 'SubRip Subtitles (.srt)',
+      exportVtt: 'WebVTT Subtitles (.vtt)',
+      searchPlaceholder: 'Search transcript...',
       searchMatches: '{count} matches',
       noMatches: 'No matches',
       fontSizeSmaller: 'Decrease font size',
@@ -725,60 +963,86 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       undo: 'Undo',
       redo: 'Redo',
       clearBtn: 'Clear',
-      savedAuto: 'Auto-saved',
+      savedAuto: 'Saved locally',
       saving: 'Saving...',
-      unsaved: 'Unsaved changes',
+      unsaved: 'Unsaved',
       liveStreaming: 'Streaming live...',
       wordsUnit: 'words',
       emptyPlaceholder: 'Your formatted lecture transcript will appear here...',
       copiedToast: 'Full transcript copied to clipboard.',
       copyFallbackToast: 'Select the text and copy manually.',
       exportedTxtToast: 'Downloaded UTF-8 .txt transcript.',
-      exportedDocxToast: 'Generated and downloaded Word (.docx) document.',
-      exportedPdfToast: 'Opened PDF print sheet — choose "Save as PDF".',
+      exportedMdToast: 'Downloaded Markdown (.md) file.',
+      exportedDocxToast: 'Downloaded Word (.docx) document.',
+      exportedPdfToast: 'Prepared PDF print sheet.',
+      exportedSrtToast: 'Downloaded .srt subtitle file.',
+      exportedVttToast: 'Downloaded .vtt subtitle file.',
       clearedToast: 'Transcript cleared.',
-      bidiHint: 'Bidirectional Arabic + English isolation active',
-      timestampsTitle: 'Timestamped Segments',
+      bidiHint: 'Bidirectional Arabic + English script isolation active',
       toggleTimestamps: 'Timestamps',
+      reviewCountBadge: '{count} need review',
+      filterReviewOnly: 'Questionable segments only',
+      qualityNeedsReview: 'Needs review',
+      qualityLowConfidence: 'Low confidence — click to verify',
+      qualityPossibleSilence: 'Possible silence or background noise',
+      qualityDisclaimer:
+        'Quality flags reflect model uncertainty heuristics; click a timestamp to listen and verify.',
     },
     history: {
       pageTitle: 'Transcription History',
-      pageSubtitle: 'Open, edit, copy, export, or manage your previous lecture sessions.',
-      searchPlaceholder: 'Search by lecture name or transcript text...',
+      pageSubtitle: 'Browse, rename, search, export, or back up your locally saved sessions.',
+      searchPlaceholder: 'Search by lecture title or transcript text...',
       sortNewest: 'Newest first',
       sortOldest: 'Oldest first',
+      exportBackupBtn: 'Export JSON Backup',
+      importBackupBtn: 'Import JSON Backup',
+      backupExportedToast: 'Exported history JSON backup (API keys excluded).',
+      backupImportedToast: 'Imported and merged {count} sessions.',
+      backupImportError: 'Invalid JSON backup file.',
       emptyTitle: 'No saved transcriptions yet',
-      emptyDesc: 'Every lecture you transcribe is automatically saved in your browser.',
+      emptyDesc: 'Completed lecture transcriptions are saved locally in your browser.',
       emptyCta: 'Start a Transcription',
       noSearchResults: 'No sessions match your search query.',
-      colFile: 'Lecture / File',
-      colDate: 'Date',
-      colDuration: 'Duration',
-      colFormat: 'Format',
-      colStatus: 'Status',
-      colActions: 'Actions',
       statusCompleted: 'Completed',
       statusCancelled: 'Partial',
       openAction: 'Open',
       editAction: 'Edit',
+      renameAction: 'Rename',
+      renameSave: 'Save',
+      renameCancel: 'Cancel',
       copyAction: 'Copy',
       exportAction: 'Export',
       deleteAction: 'Delete',
       confirmDeleteTitle: 'Delete Transcription',
-      confirmDeleteBody: 'Are you sure you want to permanently delete "{title}"?',
+      confirmDeleteBody: 'Permanently delete "{title}" from local browser storage?',
       confirmDeleteBtn: 'Delete Session',
       cancelDeleteBtn: 'Cancel',
-      deletedToast: 'Session deleted from history.',
-      loadError: 'Failed to read saved history from browser storage.',
+      deletedToast: 'Session deleted.',
+      renamedToast: 'Session title updated.',
+      loadError: 'Could not read saved history from browser storage.',
     },
     settings: {
       pageTitle: 'Settings',
-      pageSubtitle: 'Configure your Groq API key, transcription preferences, and workspace appearance.',
-      apiSectionTitle: 'API Configuration (Groq)',
-      apiSectionDesc:
-        'Paste your personal Groq API key for fast cloud transcription with whisper-large-v3-turbo.',
+      pageSubtitle: 'Manage BYOK API keys, transcription defaults, theme, language, and local backups.',
+      tabs: {
+        keys: 'API Keys',
+        transcription: 'Transcription',
+        appearance: 'Appearance & Language',
+        data: 'Local Data',
+      },
+      storageScopeLabel: 'Browser Key Storage Duration',
+      storageScopeLocal: 'Persistent on this browser (localStorage)',
+      storageScopeSession: 'Current tab session only (sessionStorage)',
+      storageScopeHint:
+        'sessionStorage clears keys automatically when you close the browser tab — recommended on shared computers.',
+      securityHonestNote:
+        'Security & Billing Notice: Tafreegh runs 100% client-side with zero backend servers. Requests go directly from your browser to the chosen provider using your personal key and provider quota. Neither localStorage nor sessionStorage can hide an active key from browser DevTools or malicious extensions on untrusted machines.',
+      groqSectionTitle: 'Groq API Key (Default Provider)',
+      groqSectionDesc: 'Supports economical whisper-large-v3-turbo and high-accuracy whisper-large-v3.',
+      xaiSectionTitle: 'xAI API Key (Optional Provider)',
+      xaiSectionDesc: 'Enables direct browser transcription with grok-voice-transcribe-2.0 via api.x.ai.',
       apiKeyLabel: 'Groq API Key',
-      apiKeyPlaceholder: 'gsk_...',
+      xaiKeyLabel: 'xAI API Key',
       showKey: 'Show',
       hideKey: 'Hide',
       saveKeyBtn: 'Save Key',
@@ -786,74 +1050,100 @@ export const TRANSLATIONS: Record<UiLanguage, Translations> = {
       deleteKeyBtn: 'Delete Key',
       testConnBtn: 'Test Connection',
       testingConn: 'Testing...',
-      testConnSuccess: 'Connected to Groq successfully — API key is valid ✓',
-      testConnInvalid: 'API key was rejected (401). Check your key and try again.',
-      testConnFailed: 'Could not reach Groq API (network offline or CORS blocked).',
-      savedKeyLabel: 'Currently stored key',
-      keySavedToast: 'Groq API key saved locally in your browser.',
-      keyDeletedToast: 'Groq API key removed from this browser.',
-      keyEmptyError: 'Please paste a Groq API key before saving.',
-      groqStepsTitle: 'How to create a free Groq API key',
-      groqStep1Before: 'Visit the Groq console at',
-      groqStep1After: 'and sign in free with Google or GitHub.',
-      groqStep2: 'Click Create API Key, give it a name (e.g. tafreegh), and copy the gsk_ key.',
-      groqStep3: 'Paste the key below, click Save Key, and run Test Connection.',
-      privacyNoteTitle: 'Privacy & Key Storage',
-      privacyNoteBody:
-        'Your key is stored strictly in your browser localStorage — never hardcoded or sent to any third-party backend. In Fast Mode, audio chunks are sent directly to Groq; in Offline Mode, audio never leaves your device.',
-      prefsSectionTitle: 'Transcription Preferences',
-      prefsSectionDesc: 'Choose default engine, spoken lecture language, and timestamp output.',
-      defaultEngineLabel: 'Default Engine',
-      defaultAudioLangLabel: 'Default Audio Language',
+      testConnSuccess: 'Connection verified — API key is valid ✓',
+      testConnInvalid: 'API key rejected (401). Please double-check your key.',
+      testConnFailed: 'Could not reach provider endpoint (offline or blocked by CORS/extension).',
+      savedKeyLabel: 'Stored key',
+      keySavedToast: 'API key saved locally.',
+      keyDeletedToast: 'API key removed from browser.',
+      keyEmptyError: 'Enter an API key before saving.',
+      groqStepsTitle: 'Create a free Groq API key',
+      groqStep1Before: 'Open the Groq console at',
+      groqStep1After: 'and sign in.',
+      groqStep2: 'Click Create API Key and copy the key starting with gsk_.',
+      groqStep3: 'Paste it below, click Save Key, and run Test Connection.',
+      xaiStepsNote: 'Create an xAI API key at console.x.ai with Speech-to-Text access enabled.',
+      prefsSectionTitle: 'Transcription & Audio Defaults',
+      prefsSectionDesc: 'Configure default engine, language mode, timestamps, and audio conditioning.',
+      defaultEngineLabel: 'Default Provider',
+      defaultGroqModelLabel: 'Default Groq Model',
+      defaultAudioLangLabel: 'Default Recording Language Mode',
       defaultOfflineModelLabel: 'Default Offline Model',
-      timestampsPrefLabel: 'Include timestamps when available',
-      timestampsPrefDesc:
-        'Requests real segment timestamps so you can click any timestamp to jump straight to that moment in the audio player.',
-      appearanceSectionTitle: 'Appearance & Interface',
-      appearanceSectionDesc: 'Customize theme, interface language, and default reading size.',
-      themeLabel: 'Theme',
+      timestampsPrefLabel: 'Include timestamps & quality indicators',
+      timestampsPrefDesc: 'Requests segment diagnostics to flag uncertain phrases and enable click-to-seek.',
+      normalizePrefLabel: 'Loudness normalization (~-16 LUFS target)',
+      normalizePrefDesc: 'Gently boosts quiet lecture-hall recordings without clipping.',
+      noisePrefLabel: 'Gentle low-frequency rumble filter (optional)',
+      noisePrefDesc: 'Attenuates sub-85 Hz hum and mic handling noise while preserving speech clarity.',
+      appearanceSectionTitle: 'Appearance, Language & Typography',
+      appearanceSectionDesc: 'Customize theme mode, interface direction, and default transcript font size.',
+      themeLabel: 'Theme Mode',
       themeDark: 'Dark (Default)',
       themeLight: 'Light',
+      themeAuto: 'Auto (System preference)',
       uiLangLabel: 'Interface Language',
       uiLangAr: 'العربية (RTL)',
       uiLangEn: 'English (LTR)',
-      fontSizeLabel: 'Default Transcript Font Size',
+      fontSizeLabel: 'Default Editor Font Size',
       fontSizes: {
-        sm: 'Small',
-        md: 'Medium',
-        lg: 'Large',
-        xl: 'Extra Large',
+        sm: 'Small (16px)',
+        md: 'Comfortable — Default (18px)',
+        lg: 'Large (20px)',
+        xl: 'Extra Large (23px)',
       },
+      dataSectionTitle: 'Local Storage Backup & Reset',
+      dataSectionDesc: 'All transcripts and dictionaries live strictly inside your browser.',
+      clearAllHistoryBtn: 'Delete All Saved History',
+      confirmClearAllTitle: 'Delete all local history?',
+      confirmClearAllBody:
+        'This permanently deletes all saved transcripts in this browser. Export a JSON backup first if you want to keep a copy.',
+      clearedAllToast: 'Cleared all saved history.',
+    },
+    about: {
+      pageTitle: 'About the Developer — DdxAhmed',
+      pageSubtitle: 'Why Tafreegh was built and the client-side privacy principles behind it.',
+      roleBadge: 'Creator & Software Engineer — DdxAhmed',
+      bioParagraph1:
+        'Tafreegh was created by DdxAhmed to help students and researchers turn long lecture recordings into clean, readable Arabic and English transcripts without tedious manual typing.',
+      bioParagraph2:
+        'The platform is engineered strictly as a 100% client-side, Bring-Your-Own-Key (BYOK) and offline-capable web app — meaning no developer backend ever sees your audio files, transcripts, or API keys.',
+      architectureTitle: 'Core Engineering Principles',
+      architecturePoints: [
+        '100% static client-side architecture with zero backend servers, accounts, or cloud databases.',
+        'Accurate mixed Arabic + English code-switching with custom lecture terminology biasing.',
+        'Segment confidence indicators synchronized with an interactive waveform audio player.',
+        'Reliable client-side exports to TXT, DOCX, PDF, Markdown, SRT, and WebVTT.',
+      ],
+      connectTitle: 'Follow & Connect with DdxAhmed',
     },
     errors: {
       reasonLabel: 'Likely cause',
-      fixLabel: 'What you can do',
+      fixLabel: 'Suggested action',
       retryBtn: 'Retry',
-      openSettingsBtn: 'Open Groq API Settings',
+      openSettingsBtn: 'Open API Key Settings',
       switchOfflineBtn: 'Switch to Offline Mode',
       copyTechBtn: 'Copy Technical Details',
       copiedTechBtn: 'Copied ✓',
     },
     installHint: {
-      textBefore: 'Install Tafreegh on iPhone: tap',
+      textBefore: 'Install on iPhone: tap',
       share: 'Share',
-      middle: 'then choose',
+      middle: 'in Safari then choose',
       addHome: 'Add to Home Screen',
       dismiss: 'Dismiss',
     },
     welcomeModal: {
-      greetingBadge: 'Welcome to Tafreegh',
-      heading: 'Developed by Ahmed',
-      developerCredit: 'Created with ❤️ by Ahmed',
-      developerSubtitle: 'Developed by Ahmed',
+      greetingBadge: 'Welcome',
+      heading: 'Developed by DdxAhmed',
+      developerCredit: 'Built to make lecture transcription simpler',
       personalMessage:
-        'I built this app to make turning lecture recordings into clean, readable transcripts fast and effortless — keeping mixed Arabic and English terminology intact.',
+        'This workspace was designed to turn lecture recordings into clean, readable Arabic and English transcripts directly in your browser — keeping your technical terminology intact and your data under your control.',
       followHeading: 'Follow me on social media',
       getStartedBtn: 'Get Started',
       closeAria: 'Close welcome dialog',
     },
     footer: {
-      developedWithLove: 'Developed with ❤️ by Ahmed',
+      developedWithLove: 'Developed by DdxAhmed',
       aboutDeveloper: 'About the Developer',
       copyright: 'All rights reserved',
     },

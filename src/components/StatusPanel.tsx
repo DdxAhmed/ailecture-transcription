@@ -6,17 +6,18 @@ import {
   formatMegabytesPair,
   formatSpeed,
 } from '../lib/format';
-import { GROQ_WHISPER_MODEL } from '../lib/groq';
+import { XAI_DEFAULT_MODEL } from '../lib/providers';
 import type {
   CompletedStep,
   ExecutionBackend,
   GroqChunkPhase,
   GroqChunkState,
+  GroqModelId,
   ModelDownloadProgress,
   RateLimitCountdown,
   SelectedAudioInfo,
   TranscriberStatus,
-  TranscriptionEngine,
+  TranscriptionProviderId,
   TranscriptionProgress,
   UiLanguage,
   WhisperModelId,
@@ -26,7 +27,8 @@ import { ProgressBar } from './ProgressBar';
 interface StatusPanelProps {
   t: Translations;
   uiLanguage: UiLanguage;
-  engine: TranscriptionEngine;
+  engine: TranscriptionProviderId;
+  groqModel: GroqModelId;
   status: TranscriberStatus;
   isStalled: boolean;
   selectedAudio: SelectedAudioInfo | null;
@@ -52,6 +54,7 @@ export function StatusPanel({
   t,
   uiLanguage,
   engine,
+  groqModel,
   status,
   isStalled,
   selectedAudio,
@@ -105,13 +108,37 @@ export function StatusPanel({
         return t.processing.chunkTranscribing;
       case 'rate-limited':
         return t.processing.chunkRateLimited;
+      case 'failed':
+        return t.processing.chunkFailed;
       case 'done':
         return t.processing.chunkDone;
     }
   };
 
+  const activeModelDisplay =
+    engine === 'groq'
+      ? groqModel
+      : engine === 'xai'
+      ? XAI_DEFAULT_MODEL
+      : modelMeta.shortTag;
+
+  const backendDisplay =
+    engine === 'groq'
+      ? t.processing.backendGroq
+      : engine === 'xai'
+      ? t.processing.backendXai
+      : backend === 'webgpu'
+      ? t.processing.backendWebGpu
+      : backend === 'wasm'
+      ? t.processing.backendWasm
+      : t.processing.backendChecking;
+
   return (
-    <section className="surface-card processing-card" aria-label={t.processing.panelTitle} aria-live="polite">
+    <section
+      className="surface-card processing-card"
+      aria-label={t.processing.panelTitle}
+      aria-live="polite"
+    >
       <div className="status-panel-top">
         <div className="status-heading-group">
           <span className={`status-dot tone-${badge.tone}`} aria-hidden="true" />
@@ -121,23 +148,14 @@ export function StatusPanel({
 
         <div className="runtime-chips">
           <span className="runtime-chip">
-            {t.processing.modelChip}:{' '}
-            <bdi dir="ltr">{engine === 'groq' ? GROQ_WHISPER_MODEL : modelMeta.shortTag}</bdi>
+            {t.processing.modelChip}: <bdi dir="ltr">{activeModelDisplay}</bdi>
           </span>
           <span className="runtime-chip">
-            {t.processing.backendChip}:{' '}
-            {engine === 'groq'
-              ? t.processing.backendGroq
-              : backend === 'webgpu'
-              ? t.processing.backendWebGpu
-              : backend === 'wasm'
-              ? t.processing.backendWasm
-              : t.processing.backendChecking}
+            {t.processing.backendChip}: {backendDisplay}
           </span>
         </div>
       </div>
 
-      {/* File summary banner + animated waveform when actively processing */}
       {isBusy && (
         <div className="processing-hero-strip">
           <div className="processing-file-info">
@@ -146,10 +164,13 @@ export function StatusPanel({
                 <strong dir="auto">{selectedAudio.name}</strong>
                 <span>
                   <bdi dir="ltr">{selectedAudio.format}</bdi> ·{' '}
-                  {formatBytes(selectedAudio.sizeBytes, uiLanguage)}
-                  {selectedAudio.durationSeconds !== null
-                    ? ` · ${formatDurationClock(selectedAudio.durationSeconds)}`
-                    : ''}
+                  <bdi dir="ltr">{formatBytes(selectedAudio.sizeBytes, uiLanguage)}</bdi>
+                  {selectedAudio.durationSeconds !== null ? (
+                    <>
+                      {' · '}
+                      <bdi dir="ltr">{formatDurationClock(selectedAudio.durationSeconds)}</bdi>
+                    </>
+                  ) : null}
                 </span>
               </>
             )}
@@ -183,13 +204,14 @@ export function StatusPanel({
         </div>
       )}
 
-      {/* Honest stage progress — indeterminate when exact progress is unavailable */}
       <div className="status-body">
         {status === 'decoding-audio' && (
           <div className="status-stack">
             <ProgressBar indeterminate label={t.processing.decodingTitle} />
             <p className="status-subnote">
-              {engine === 'groq' ? t.processing.decodingGroqNote : t.processing.decodingOfflineNote}
+              {engine === 'offline'
+                ? t.processing.decodingOfflineNote
+                : t.processing.decodingCloudNote}
             </p>
           </div>
         )}
@@ -228,9 +250,9 @@ export function StatusPanel({
               percent={transcriptionProgress.percent}
               indeterminate={!transcriptionProgress.hasExactProgress}
               label={interpolate(
-                engine === 'groq'
-                  ? t.processing.transcribingGroqChunk
-                  : t.processing.transcribingOfflineChunk,
+                engine === 'offline'
+                  ? t.processing.transcribingOfflineChunk
+                  : t.processing.transcribingCloudChunk,
                 {
                   current: transcriptionProgress.currentChunk,
                   total: transcriptionProgress.totalChunks,
@@ -268,13 +290,14 @@ export function StatusPanel({
               </div>
             )}
 
-            {engine === 'groq' && groqChunks.length > 0 && (
+            {engine !== 'offline' && groqChunks.length > 0 && (
               <ul className="groq-chunks-list">
                 {groqChunks.map((chunk) => (
                   <li key={chunk.index} className={`groq-chunk-row phase-${chunk.phase}`}>
                     <div className="groq-chunk-info">
                       <strong>
-                        {t.processing.chunkLabel} {chunk.index + 1}
+                        {t.processing.chunkLabel}{' '}
+                        <bdi dir="ltr">{chunk.index + 1}</bdi>
                       </strong>
                       <span dir="ltr">
                         ({formatDurationClock(chunk.startSec)} – {formatDurationClock(chunk.endSec)} ·{' '}

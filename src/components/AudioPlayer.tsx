@@ -54,7 +54,6 @@ export function AudioPlayer({
     audio.volume = isMuted ? 0 : volume;
   }, [volume, isMuted]);
 
-  // Handle clicking a timestamp in the Transcript Editor
   useEffect(() => {
     if (!seekRequest || !audioRef.current || !audioUrl) return;
     const audio = audioRef.current;
@@ -103,6 +102,8 @@ export function AudioPlayer({
           ref={attachInputRef}
           type="file"
           className="visually-hidden-input"
+          tabIndex={-1}
+          aria-hidden="true"
           accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,.mp4,audio/*,video/mp4"
           onChange={handleAttachChange}
         />
@@ -158,7 +159,6 @@ export function AudioPlayer({
         </button>
 
         <div className="player-timeline-col">
-          {/* Interactive Waveform Bars */}
           <div
             className="waveform-scrubber"
             role="presentation"
@@ -206,13 +206,13 @@ export function AudioPlayer({
       </div>
 
       <div className="player-controls-row">
-        {/* Playback Speed Buttons: 0.75x, 1x, 1.25x, 1.5x, 2x */}
         <div className="speed-group" role="group" aria-label={t.player.speedLabel}>
           {PLAYBACK_SPEEDS.map((spd) => (
             <button
               key={spd}
               type="button"
               className={`speed-pill ${playbackRate === spd ? 'is-active' : ''}`}
+              aria-pressed={playbackRate === spd}
               onClick={() => setPlaybackRate(spd)}
             >
               {spd}x
@@ -220,7 +220,6 @@ export function AudioPlayer({
           ))}
         </div>
 
-        {/* Volume Control */}
         <div className="volume-group">
           <button
             type="button"

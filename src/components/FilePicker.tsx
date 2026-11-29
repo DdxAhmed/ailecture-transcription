@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from 'react';
 import type { Translations } from '../i18n/translations';
 import { isSupportedAudioFile } from '../lib/audio';
 import { formatBytes, formatDurationClock } from '../lib/format';
@@ -15,6 +15,8 @@ interface FilePickerProps {
 
 const ACCEPTED_AUDIO =
   '.mp3,.wav,.m4a,.aac,.ogg,.flac,.mp4,.webm,audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/x-m4a,audio/aac,audio/ogg,audio/flac,audio/webm,video/mp4';
+
+const FORMAT_LIST_TEXT = 'MP3, WAV, M4A, AAC, OGG, FLAC';
 
 export function FilePicker({
   t,
@@ -64,6 +66,14 @@ export function FilePicker({
     if (file) validateAndEmit(file);
   };
 
+  const handleDropzoneKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      inputRef.current?.click();
+    }
+  };
+
   return (
     <div className="upload-block">
       <input
@@ -73,15 +83,24 @@ export function FilePicker({
         className="visually-hidden-input"
         accept={ACCEPTED_AUDIO}
         disabled={disabled}
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={handleInputChange}
       />
 
       {!selectedAudio ? (
-        <label
-          htmlFor="lecture-audio-input"
+        <div
+          role="button"
+          tabIndex={disabled ? -1 : 0}
+          aria-disabled={disabled}
+          aria-label={`${t.upload.dropTitle} (${FORMAT_LIST_TEXT})`}
           className={`upload-dropzone ${isDragOver ? 'is-dragover' : ''} ${
             disabled ? 'is-disabled' : ''
           }`}
+          onClick={() => {
+            if (!disabled) inputRef.current?.click();
+          }}
+          onKeyDown={handleDropzoneKeyDown}
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
@@ -94,11 +113,14 @@ export function FilePicker({
             </svg>
           </span>
           <span className="upload-drop-title">{t.upload.dropTitle}</span>
-          <span className="upload-drop-subtitle">{t.upload.dropSubtitle}</span>
-          <span className="btn btn-secondary btn-sm upload-browse-pill">
+          <span className="upload-drop-subtitle">
+            {t.upload.dropSubtitle}{' '}
+            <bdi dir="ltr">{FORMAT_LIST_TEXT}</bdi>
+          </span>
+          <span className="upload-browse-cue" aria-hidden="true">
             {t.upload.browseBtn}
           </span>
-        </label>
+        </div>
       ) : (
         <div
           className={`selected-file-card ${isDragOver ? 'is-dragover' : ''}`}
@@ -119,7 +141,8 @@ export function FilePicker({
                   {t.upload.fileMetaFormat}: <bdi dir="ltr">{selectedAudio.format}</bdi>
                 </span>
                 <span>
-                  {t.upload.fileMetaSize}: {formatBytes(selectedAudio.sizeBytes, uiLanguage)}
+                  {t.upload.fileMetaSize}:{' '}
+                  <bdi dir="ltr">{formatBytes(selectedAudio.sizeBytes, uiLanguage)}</bdi>
                 </span>
                 {selectedAudio.durationSeconds !== null && (
                   <span>

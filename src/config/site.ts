@@ -13,6 +13,9 @@ export interface SocialLink {
   name: string;
   url: string;
   icon: SocialIconName;
+  ariaLabelAr: string;
+  ariaLabelEn: string;
+  /** Backwards-compatible default ariaLabel */
   ariaLabel: string;
 }
 
@@ -24,68 +27,85 @@ export interface SiteConfig {
 }
 
 /**
- * إعدادات المؤلف وروابط الحسابات الاجتماعية في التذييل.
- * عدّل أي رابط هنا من مكان واحد؛ وأي عنصر يُترك رابطه فارغاً ("") سيُخفى تلقائياً من الواجهة.
+ * Unified developer identity ("DdxAhmed") and configurable social links.
+ * Any entry with an empty `url` ("") is hidden automatically.
  */
 export const siteConfig: SiteConfig = {
   authorName: 'DdxAhmed',
   footerArabicText: 'تم التطوير بواسطة DdxAhmed',
-  footerEnglishText: 'Built by DdxAhmed',
+  footerEnglishText: 'Developed by DdxAhmed',
   socials: [
     {
       name: 'Facebook',
       url: 'https://www.facebook.com/share/19KjrpmZSB/',
       icon: 'facebook',
-      ariaLabel: 'حساب DdxAhmed على Facebook',
+      ariaLabelAr: 'حساب DdxAhmed على Facebook',
+      ariaLabelEn: 'DdxAhmed on Facebook',
+      ariaLabel: 'DdxAhmed on Facebook',
     },
     {
       name: 'Instagram',
       url: 'https://www.instagram.com/ddxahmed.dev?igsh=Y3BiaW43aXd1cDR2',
       icon: 'instagram',
-      ariaLabel: 'حساب DdxAhmed على Instagram',
+      ariaLabelAr: 'حساب DdxAhmed على Instagram',
+      ariaLabelEn: 'DdxAhmed on Instagram',
+      ariaLabel: 'DdxAhmed on Instagram',
     },
     {
       name: 'LinkedIn',
       url: 'https://www.linkedin.com/in/ahmed-salmona/',
       icon: 'linkedin',
-      ariaLabel: 'حساب DdxAhmed على LinkedIn',
+      ariaLabelAr: 'حساب DdxAhmed على LinkedIn',
+      ariaLabelEn: 'DdxAhmed on LinkedIn',
+      ariaLabel: 'DdxAhmed on LinkedIn',
     },
     {
       name: 'TikTok',
       url: 'https://www.tiktok.com/@ddxahmed.dev?_r=1&_t=ZS-98IUsT8BImH',
       icon: 'tiktok',
-      ariaLabel: 'حساب DdxAhmed على TikTok',
+      ariaLabelAr: 'حساب DdxAhmed على TikTok',
+      ariaLabelEn: 'DdxAhmed on TikTok',
+      ariaLabel: 'DdxAhmed on TikTok',
     },
     {
       name: 'YouTube',
       url: 'https://youtube.com/@ddxahmed?si=_ZfTwBgYa4rjd7mx',
       icon: 'youtube',
-      ariaLabel: 'قناة DdxAhmed على YouTube',
+      ariaLabelAr: 'قناة DdxAhmed على YouTube',
+      ariaLabelEn: 'DdxAhmed on YouTube',
+      ariaLabel: 'DdxAhmed on YouTube',
     },
-    // روابط اختيارية: أضف الرابط في أي وقت لتظهر الأيقونة تلقائياً
     {
       name: 'GitHub',
-      url: '',
+      url: 'https://github.com/DdxAhmed',
       icon: 'github',
-      ariaLabel: 'حساب DdxAhmed على GitHub',
+      ariaLabelAr: 'حساب DdxAhmed على GitHub',
+      ariaLabelEn: 'DdxAhmed on GitHub',
+      ariaLabel: 'DdxAhmed on GitHub',
     },
     {
       name: 'X',
       url: '',
       icon: 'x',
-      ariaLabel: 'حساب DdxAhmed على X',
+      ariaLabelAr: 'حساب DdxAhmed على X',
+      ariaLabelEn: 'DdxAhmed on X',
+      ariaLabel: 'DdxAhmed on X',
     },
     {
       name: 'Telegram',
       url: '',
       icon: 'telegram',
-      ariaLabel: 'تواصل مع DdxAhmed عبر Telegram',
+      ariaLabelAr: 'تواصل مع DdxAhmed عبر Telegram',
+      ariaLabelEn: 'Contact DdxAhmed on Telegram',
+      ariaLabel: 'Contact DdxAhmed on Telegram',
     },
     {
       name: 'WhatsApp',
       url: '',
       icon: 'whatsapp',
-      ariaLabel: 'تواصل مع DdxAhmed عبر WhatsApp',
+      ariaLabelAr: 'تواصل مع DdxAhmed عبر WhatsApp',
+      ariaLabelEn: 'Contact DdxAhmed on WhatsApp',
+      ariaLabel: 'Contact DdxAhmed on WhatsApp',
     },
   ],
 };

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  CHUNK_OVERLAP_SECONDS,
   computeWaveformPeaks,
   decodeAudioTo16kHzMono,
   detectFileFormatLabel,
@@ -17,38 +18,57 @@ import {
 import { checkBrowserCapabilities, mapToArabicError } from '../lib/errors';
 import { countWords } from '../lib/format';
 import {
-  GROQ_WHISPER_MODEL,
-  GroqApiError,
-  transcribeChunkWithGroq,
-} from '../lib/groq';
-import {
-  deleteGroqApiKey,
-  getStoredGroqApiKey,
-  saveGroqApiKey,
-} from '../lib/groqKeyStorage';
-import {
+  buildHistoryBackupJson,
+  clearAllTranscriptHistory,
   createSessionId,
   deleteTranscriptSession,
+  importHistoryBackupJson,
   loadTranscriptHistory,
+  renameTranscriptSession,
   upsertTranscriptSession,
 } from '../lib/historyStorage';
+import {
+  deleteProviderApiKey,
+  getProviderApiKey,
+  saveProviderApiKey,
+} from '../lib/keyStorage';
+import {
+  CLOUD_MODEL_OPTIONS,
+  ProviderApiError,
+  transcribeChunkWithCloudProvider,
+  XAI_DEFAULT_MODEL,
+} from '../lib/providers';
+import { countFlaggedSegments } from '../lib/quality';
+import {
+  buildWhisperPrompt,
+  deleteTerminologyPreset,
+  getStoredDraftTerminology,
+  loadTerminologyPresets,
+  mergeChunkTextWithoutDuplicates,
+  saveTerminologyPreset,
+  setStoredDraftTerminology,
+} from '../lib/terminologyStorage';
 import { useWakeLock } from './useWakeLock';
 import type {
   AudioWindow,
+  CloudModelId,
   CompletedStep,
   ExecutionBackend,
   GroqChunkPhase,
   GroqChunkState,
+  GroqModelId,
   LanguageOption,
   LectureLanguage,
   MappedAppError,
   ModelDownloadProgress,
   ModelOption,
+  ProviderComparisonRun,
   RateLimitCountdown,
   SelectedAudioInfo,
+  TerminologyPreset,
   TimelineStepKey,
   TranscriberStatus,
-  TranscriptionEngine,
+  TranscriptionProviderId,
   TranscriptionProgress,
   TranscriptSegment,
   TranscriptSession,
@@ -58,44 +78,49 @@ import type {
   WorkerResponseMessage,
 } from '../types';
 
+export { CLOUD_MODEL_OPTIONS };
+
 export const MODEL_OPTIONS: ModelOption[] = [
   {
     id: 'onnx-community/whisper-small',
     shortTag: 'whisper-small',
+    approxSizeMB: 250,
     approxSizeAr: '~250 م.ب',
     approxSizeEn: '~250 MB',
     expectedSpeedAr: 'الأبطأ محلياً (1×–3×، الأفضل دقةً)',
     expectedSpeedEn: 'Slowest locally (1x–3x, best accuracy)',
     nameAr: 'دقيق — whisper-small (الافتراضي بدون إنترنت)',
     nameEn: 'Accurate — whisper-small (Offline Default)',
-    descriptionAr: 'الخيار الموصى به في الوضع بدون إنترنت للحصول على دقة مقبولة مع العربية.',
+    descriptionAr: 'الخيار الموصى به في الوضع المحلي للحصول على دقة مقبولة مع العربية.',
     descriptionEn: 'Recommended offline model for usable Arabic transcription accuracy.',
     poorForArabic: false,
   },
   {
     id: 'onnx-community/whisper-base',
     shortTag: 'whisper-base',
+    approxSizeMB: 80,
     approxSizeAr: '~80 م.ب',
     approxSizeEn: '~80 MB',
     expectedSpeedAr: 'متوسط (3×–6×)',
     expectedSpeedEn: 'Medium (3x–6x)',
     nameAr: 'متوسط — whisper-base (ضعيف للعربية)',
-    nameEn: 'Balanced — whisper-base (Poor for Arabic)',
-    descriptionAr: 'ضعيف الدقة مع المحاضرات العربية؛ مناسب أكثر للتسجيلات الإنجليزية.',
-    descriptionEn: 'Weak accuracy for Arabic lectures; better suited for English audio.',
+    nameEn: 'Balanced — whisper-base (Weak for Arabic)',
+    descriptionAr: 'مناسب للتسجيلات الإنجليزية السريعة لكنه ضعيف مع المحاضرات العربية.',
+    descriptionEn: 'Suitable for quick English audio, but weak on Arabic lectures.',
     poorForArabic: true,
   },
   {
     id: 'onnx-community/whisper-tiny',
     shortTag: 'whisper-tiny',
+    approxSizeMB: 45,
     approxSizeAr: '~45 م.ب',
     approxSizeEn: '~45 MB',
     expectedSpeedAr: 'سريع جداً (5×–10×)',
     expectedSpeedEn: 'Fastest (5x–10x)',
     nameAr: 'سريع جداً — whisper-tiny (ضعيف جداً للعربية)',
-    nameEn: 'Fastest — whisper-tiny (Very Poor for Arabic)',
-    descriptionAr: 'الأخف على الذاكرة لكنه ضعيف جداً مع اللغة العربية ويكثر فيه الخطأ.',
-    descriptionEn: 'Lightest memory footprint, but very weak for Arabic speech.',
+    nameEn: 'Fastest — whisper-tiny (Very Weak for Arabic)',
+    descriptionAr: 'الأخف على ذاكرة الهواتف القديمة لكنه يخطئ كثيراً مع العربية.',
+    descriptionEn: 'Lightest memory footprint, but produces frequent errors in Arabic.',
     poorForArabic: true,
   },
 ];
@@ -103,10 +128,17 @@ export const MODEL_OPTIONS: ModelOption[] = [
 export const LANGUAGE_OPTIONS: LanguageOption[] = [
   {
     id: 'ar',
-    labelAr: 'العربية (الافتراضي)',
-    labelEn: 'Arabic (Default)',
-    hintAr: 'اللغة الافتراضية الموصى بها للمحاضرات العربية الفصحى أو العامية.',
-    hintEn: 'Default choice for Modern Standard or dialectal Arabic lectures.',
+    labelAr: 'العربية',
+    labelEn: 'Arabic',
+    hintAr: 'تثبيت اللغة على العربية للمحاضرات العربية الخالصة وتجنّب الترجمة.',
+    hintEn: 'Forces Arabic recognition for primarily Arabic speech without translation.',
+  },
+  {
+    id: 'mixed',
+    labelAr: 'العربية + الإنجليزية (مختلط)',
+    labelEn: 'Arabic + English (Mixed)',
+    hintAr: 'مثالي للمحاضرات العلمية التي تتنقل بين الشرح العربي والمصطلحات الإنجليزية بالحروف اللاتينية.',
+    hintEn: 'Ideal for bilingual code-switching lectures — keeps Arabic in Arabic script and technical terms in Latin script.',
   },
   {
     id: 'en',
@@ -115,26 +147,41 @@ export const LANGUAGE_OPTIONS: LanguageOption[] = [
     hintAr: 'للمحاضرات المشروحة بالكامل باللغة الإنجليزية.',
     hintEn: 'Best for lectures delivered completely in English.',
   },
-  {
-    id: 'auto',
-    labelAr: 'تلقائي (اكتشاف اللغة)',
-    labelEn: 'Auto-detect',
-    hintAr: 'استخدمه للمحاضرات التي تتنقل باستمرار بين العربية والإنجليزية.',
-    hintEn: 'Useful when the lecturer switches evenly between Arabic and English.',
-  },
 ];
 
 const STALL_THRESHOLD_MS = 20_000;
-const MAX_GROQ_429_AUTO_RETRIES = 4;
+const MAX_CLOUD_429_AUTO_RETRIES = 4;
+const CACHED_MODELS_TRACKER_KEY = 'tafreegh_cached_offline_models_v1';
+
+function getKnownCachedModels(): Set<string> {
+  try {
+    const raw = localStorage.getItem(CACHED_MODELS_TRACKER_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function recordModelCached(modelId: string): void {
+  try {
+    const current = getKnownCachedModels();
+    current.add(modelId);
+    localStorage.setItem(CACHED_MODELS_TRACKER_KEY, JSON.stringify(Array.from(current)));
+  } catch {
+    // ignore
+  }
+}
 
 const STEP_LABELS: Record<TimelineStepKey, { ar: string; en: string }> = {
   'file-ready': {
-    ar: 'تم اختيار ملف المحاضرة الصوتي',
+    ar: 'تم اختيار ملف المحاضرة والتحقق منه',
     en: 'Audio file selected and validated',
   },
   'audio-decoded': {
-    ar: 'تمت قراءة الصوت وتحويله إلى 16 كيلوهرتز أحادي القناة',
-    en: 'Audio decoded to 16 kHz mono',
+    ar: 'تمت قراءة الصوت وتهيئته (16 كيلوهرتز أحادي القناة)',
+    en: 'Audio decoded and conditioned at 16 kHz mono',
   },
   'model-downloaded': {
     ar: 'اكتمل تنزيل الموديل المحلي وحفظه للعمل دون إنترنت',
@@ -144,13 +191,13 @@ const STEP_LABELS: Record<TimelineStepKey, { ar: string; en: string }> = {
     ar: 'تم تجهيز الموديل المحلي في ذاكرة الجهاز',
     en: 'Local model initialized in memory',
   },
-  'groq-uploaded': {
-    ar: 'اكتمل رفع ومعالجة مقاطع الصوت عبر خادم Groq',
-    en: 'All audio chunks uploaded and transcribed via Groq',
+  'cloud-uploaded': {
+    ar: 'اكتملت معالجة جميع مقاطع الصوت عبر المزوّد السحابي',
+    en: 'All audio chunks processed via cloud provider',
   },
   transcribed: {
-    ar: 'اكتمل تفريغ المحاضرة وحُفظت الجلسة في السجل',
-    en: 'Transcription completed and saved to history',
+    ar: 'اكتمل تفريغ المحاضرة وحُفظت الجلسة محلياً',
+    en: 'Transcription completed and saved locally',
   },
 };
 
@@ -162,8 +209,11 @@ const ACTIVE_WORKING_STATES: ReadonlySet<TranscriberStatus> = new Set([
 ]);
 
 export function useTranscriber(preferences: UserPreferences) {
-  const [engine, setEngineState] = useState<TranscriptionEngine>(preferences.defaultEngine);
-  const [groqApiKey, setGroqApiKeyState] = useState<string>(() => getStoredGroqApiKey());
+  const [engine, setEngineState] = useState<TranscriptionProviderId>(preferences.defaultEngine);
+  const [groqModel, setGroqModel] = useState<GroqModelId>(preferences.defaultGroqModel);
+  const [groqApiKey, setGroqApiKeyState] = useState<string>(() => getProviderApiKey('groq'));
+  const [xaiApiKey, setXaiApiKeyState] = useState<string>(() => getProviderApiKey('xai'));
+
   const [status, setStatus] = useState<TranscriberStatus>('idle');
   const [selectedAudio, setSelectedAudio] = useState<SelectedAudioInfo | null>(null);
   const [audioObjectUrl, setAudioObjectUrl] = useState<string | null>(null);
@@ -171,6 +221,12 @@ export function useTranscriber(preferences: UserPreferences) {
 
   const [modelId, setModelId] = useState<WhisperModelId>(preferences.defaultOfflineModel);
   const [language, setLanguage] = useState<LectureLanguage>(preferences.defaultAudioLanguage);
+  const [terminology, setTerminologyState] = useState<string>(() => getStoredDraftTerminology());
+  const [terminologyPresets, setTerminologyPresets] = useState<TerminologyPreset[]>(() =>
+    loadTerminologyPresets()
+  );
+
+  const [pendingOfflineConfirm, setPendingOfflineConfirm] = useState<boolean>(false);
   const [backend, setBackend] = useState<ExecutionBackend | null>(null);
   const [webgpuFallbackNotice, setWebgpuFallbackNotice] = useState<boolean>(false);
 
@@ -205,33 +261,33 @@ export function useTranscriber(preferences: UserPreferences) {
   const [appError, setAppError] = useState<MappedAppError | null>(null);
   const [isStalled, setIsStalled] = useState<boolean>(false);
 
-  // Persistent History State
+  // Provider A/B Comparison State
+  const [isComparing, setIsComparing] = useState<boolean>(false);
+  const [comparisonRuns, setComparisonRuns] = useState<ProviderComparisonRun[]>([]);
+
+  // Persistent History
   const initialHistory = useRef(loadTranscriptHistory());
   const [historySessions, setHistorySessions] = useState<TranscriptSession[]>(
     initialHistory.current.sessions
   );
   const [historyLoadError] = useState<boolean>(initialHistory.current.error);
 
-  // Internal refs
   const workerRef = useRef<Worker | null>(null);
   const statusRef = useRef<TranscriberStatus>('idle');
   statusRef.current = status;
 
-  const uiLanguageRef = useRef(preferences.uiLanguage);
-  uiLanguageRef.current = preferences.uiLanguage;
-
-  const includeTimestampsRef = useRef(preferences.includeTimestamps);
-  includeTimestampsRef.current = preferences.includeTimestamps;
+  const prefsRef = useRef(preferences);
+  prefsRef.current = preferences;
 
   const decodedAudioRef = useRef<Float32Array | null>(null);
   const decodedForFileRef = useRef<File | null>(null);
   const windowsRef = useRef<AudioWindow[]>([]);
-  const windowsEngineRef = useRef<TranscriptionEngine | null>(null);
+  const windowsEngineRef = useRef<TranscriptionProviderId | null>(null);
   const nextWindowIndexRef = useRef<number>(0);
   const runTokenRef = useRef<number>(0);
   const audioObjectUrlRef = useRef<string | null>(null);
 
-  const groqAbortRef = useRef<AbortController | null>(null);
+  const cloudAbortRef = useRef<AbortController | null>(null);
   const skipRateLimitWaitRef = useRef<(() => void) | null>(null);
 
   const activeRunStartedAtRef = useRef<number>(0);
@@ -254,7 +310,6 @@ export function useTranscriber(preferences: UserPreferences) {
   const isWorking = ACTIVE_WORKING_STATES.has(status);
   useWakeLock(isWorking);
 
-  // Clean up object URL on unmount
   useEffect(() => {
     return () => {
       if (audioObjectUrlRef.current) {
@@ -264,6 +319,23 @@ export function useTranscriber(preferences: UserPreferences) {
         window.clearTimeout(autoSaveTimerRef.current);
       }
     };
+  }, []);
+
+  const setTerminology = useCallback((value: string) => {
+    setTerminologyState(value);
+    setStoredDraftTerminology(value);
+  }, []);
+
+  const addTerminologyPreset = useCallback(
+    (name: string) => {
+      if (!terminology.trim() || !name.trim()) return;
+      setTerminologyPresets((prev) => saveTerminologyPreset(prev, name, terminology));
+    },
+    [terminology]
+  );
+
+  const removeTerminologyPreset = useCallback((id: string) => {
+    setTerminologyPresets((prev) => deleteTerminologyPreset(prev, id));
   }, []);
 
   const setManagedAudioUrl = useCallback((file: File | null) => {
@@ -302,9 +374,10 @@ export function useTranscriber(preferences: UserPreferences) {
       text: string;
       segs: TranscriptSegment[];
       sessionStatus: 'completed' | 'cancelled';
-      targetEngine: TranscriptionEngine;
+      targetEngine: TranscriptionProviderId;
       usedModel: string;
       lang: LectureLanguage;
+      termsUsed?: string;
       audioInfo: SelectedAudioInfo | null;
       existingCreatedAt?: string;
     }) => {
@@ -322,6 +395,7 @@ export function useTranscriber(preferences: UserPreferences) {
         engine: params.targetEngine,
         modelUsed: params.usedModel,
         audioLanguage: params.lang,
+        terminologyUsed: params.termsUsed?.trim() || undefined,
         transcript: params.text,
         segments: params.segs,
         wordCount: countWords(params.text),
@@ -332,9 +406,8 @@ export function useTranscriber(preferences: UserPreferences) {
     []
   );
 
-  // Auto-save manual edits to active session in history
   const scheduleAutoSave = useCallback(
-    (nextText: string, nextTitle: string) => {
+    (nextText: string, nextTitle: string, nextSegments?: TranscriptSegment[]) => {
       if (!activeSessionId || isWorking) return;
       setSaveStatus('saving');
       if (autoSaveTimerRef.current !== null) {
@@ -348,13 +421,14 @@ export function useTranscriber(preferences: UserPreferences) {
             ...existing,
             title: nextTitle.trim() || existing.title,
             transcript: nextText,
+            segments: nextSegments ?? existing.segments,
             wordCount: countWords(nextText),
             updatedAt: new Date().toISOString(),
           };
           return upsertTranscriptSession(prev, updated);
         });
         setSaveStatus('saved');
-      }, 450);
+      }, 400);
     },
     [activeSessionId, isWorking]
   );
@@ -363,6 +437,21 @@ export function useTranscriber(preferences: UserPreferences) {
     (value: string) => {
       setTranscriptState(value);
       scheduleAutoSave(value, sessionTitle);
+    },
+    [scheduleAutoSave, sessionTitle]
+  );
+
+  const updateSegmentText = useCallback(
+    (segmentId: string, newText: string) => {
+      setSegments((prev) => {
+        const nextSegs = prev.map((s) =>
+          s.id === segmentId ? { ...s, text: newText, quality: 'good' as const } : s
+        );
+        const joined = nextSegs.map((s) => s.text.trim()).filter(Boolean).join('\n\n');
+        setTranscriptState(joined);
+        scheduleAutoSave(joined, sessionTitle, nextSegs);
+        return nextSegs;
+      });
     },
     [scheduleAutoSave, sessionTitle]
   );
@@ -377,7 +466,7 @@ export function useTranscriber(preferences: UserPreferences) {
 
   const saveApiKey = useCallback(
     (rawKey: string) => {
-      const cleaned = saveGroqApiKey(rawKey);
+      const cleaned = saveProviderApiKey('groq', rawKey, prefsRef.current.keyStorageScope);
       setGroqApiKeyState(cleaned);
       if (cleaned && appError?.code === 'GROQ_MISSING_OR_INVALID_KEY') {
         setAppError(null);
@@ -388,8 +477,25 @@ export function useTranscriber(preferences: UserPreferences) {
   );
 
   const removeApiKey = useCallback(() => {
-    deleteGroqApiKey();
+    deleteProviderApiKey('groq');
     setGroqApiKeyState('');
+  }, []);
+
+  const saveXaiKey = useCallback(
+    (rawKey: string) => {
+      const cleaned = saveProviderApiKey('xai', rawKey, prefsRef.current.keyStorageScope);
+      setXaiApiKeyState(cleaned);
+      if (cleaned && appError?.code === 'XAI_MISSING_OR_INVALID_KEY') {
+        setAppError(null);
+        setStatus(selectedAudio ? 'file-selected' : 'idle');
+      }
+    },
+    [appError?.code, selectedAudio]
+  );
+
+  const removeXaiKey = useCallback(() => {
+    deleteProviderApiKey('xai');
+    setXaiApiKeyState('');
   }, []);
 
   const terminateWorker = useCallback(() => {
@@ -454,6 +560,7 @@ export function useTranscriber(preferences: UserPreferences) {
         case 'model-ready': {
           touchActivity();
           setBackend(msg.backend);
+          recordModelCached(msg.modelId);
           if (msg.hadNetworkDownload) {
             markStepCompleted('model-downloaded');
           }
@@ -517,7 +624,7 @@ export function useTranscriber(preferences: UserPreferences) {
           engine: 'offline',
           stage: 'worker',
           explicitCode: 'WORKER_CRASHED',
-          uiLanguage: uiLanguageRef.current,
+          uiLanguage: prefsRef.current.uiLanguage,
         });
         setAppError(mapped);
         setStatus('error');
@@ -538,7 +645,7 @@ export function useTranscriber(preferences: UserPreferences) {
           engine: 'groq',
           stage: 'idle',
           explicitCode: 'BROWSER_NOT_SUPPORTED',
-          uiLanguage: uiLanguageRef.current,
+          uiLanguage: prefsRef.current.uiLanguage,
         })
       );
       setStatus('error');
@@ -546,7 +653,7 @@ export function useTranscriber(preferences: UserPreferences) {
     }
 
     return () => {
-      groqAbortRef.current?.abort();
+      cloudAbortRef.current?.abort();
       terminateWorker();
     };
   }, [terminateWorker]);
@@ -558,9 +665,10 @@ export function useTranscriber(preferences: UserPreferences) {
   }, [engine, ensureWorker]);
 
   const setEngine = useCallback(
-    (nextEngine: TranscriptionEngine) => {
+    (nextEngine: TranscriptionProviderId) => {
       if (isWorking) return;
       setEngineState(nextEngine);
+      setPendingOfflineConfirm(false);
       setAppError(null);
       setRateLimitCountdown(null);
       if (windowsEngineRef.current && windowsEngineRef.current !== nextEngine) {
@@ -576,7 +684,6 @@ export function useTranscriber(preferences: UserPreferences) {
     [isWorking, selectedAudio, status]
   );
 
-  // Elapsed timer + 20s stall detector
   useEffect(() => {
     if (!isWorking) {
       setIsStalled(false);
@@ -618,7 +725,7 @@ export function useTranscriber(preferences: UserPreferences) {
   const selectFile = useCallback(
     async (file: File) => {
       runTokenRef.current += 1;
-      groqAbortRef.current?.abort();
+      cloudAbortRef.current?.abort();
       decodedAudioRef.current = null;
       decodedForFileRef.current = null;
       windowsRef.current = [];
@@ -626,7 +733,9 @@ export function useTranscriber(preferences: UserPreferences) {
       nextWindowIndexRef.current = 0;
       accumulatedElapsedSecRef.current = 0;
 
+      setPendingOfflineConfirm(false);
       setGroqChunks([]);
+      setComparisonRuns([]);
       setRateLimitCountdown(null);
       setAppError(null);
       setTotalTimeTakenSeconds(0);
@@ -672,6 +781,8 @@ export function useTranscriber(preferences: UserPreferences) {
     windowsRef.current = [];
     windowsEngineRef.current = null;
     nextWindowIndexRef.current = 0;
+    setPendingOfflineConfirm(false);
+    setComparisonRuns([]);
     setManagedAudioUrl(null);
     setSelectedAudio(null);
     setWaveformPeaks([]);
@@ -698,7 +809,7 @@ export function useTranscriber(preferences: UserPreferences) {
     (session: TranscriptSession) => {
       if (isWorking) return;
       runTokenRef.current += 1;
-      groqAbortRef.current?.abort();
+      cloudAbortRef.current?.abort();
       decodedAudioRef.current = null;
       decodedForFileRef.current = null;
       windowsRef.current = [];
@@ -709,6 +820,7 @@ export function useTranscriber(preferences: UserPreferences) {
       setSelectedAudio(null);
       setWaveformPeaks([]);
       setGroqChunks([]);
+      setComparisonRuns([]);
       setRateLimitCountdown(null);
       setAppError(null);
       setCompletedSteps([]);
@@ -723,6 +835,16 @@ export function useTranscriber(preferences: UserPreferences) {
     [isWorking, setManagedAudioUrl]
   );
 
+  const renameHistorySession = useCallback(
+    (sessionId: string, newTitle: string) => {
+      setHistorySessions((prev) => renameTranscriptSession(prev, sessionId, newTitle));
+      if (activeSessionId === sessionId) {
+        setSessionTitle(newTitle.trim());
+      }
+    },
+    [activeSessionId]
+  );
+
   const removeHistorySession = useCallback(
     (sessionId: string) => {
       setHistorySessions((prev) => deleteTranscriptSession(prev, sessionId));
@@ -731,6 +853,24 @@ export function useTranscriber(preferences: UserPreferences) {
       }
     },
     [activeSessionId]
+  );
+
+  const clearAllHistory = useCallback(() => {
+    setHistorySessions(clearAllTranscriptHistory());
+    setActiveSessionId(null);
+  }, []);
+
+  const exportHistoryJson = useCallback((): string => {
+    return buildHistoryBackupJson(historySessions);
+  }, [historySessions]);
+
+  const importHistoryJson = useCallback(
+    (rawJson: string): number => {
+      const { sessions, importedCount } = importHistoryBackupJson(rawJson, historySessions);
+      setHistorySessions(sessions);
+      return importedCount;
+    },
+    [historySessions]
   );
 
   const updateGroqChunkItem = useCallback(
@@ -774,7 +914,8 @@ export function useTranscriber(preferences: UserPreferences) {
         const onAbort = () => {
           cleanup();
           reject(
-            new GroqApiError({
+            new ProviderApiError({
+              provider: 'groq',
               message: 'Rate-limit wait aborted by user',
               status: 0,
               isAborted: true,
@@ -809,8 +950,23 @@ export function useTranscriber(preferences: UserPreferences) {
   }, []);
 
   const executePipeline = useCallback(
-    async (mode: 'fresh' | 'resume', targetEngine: TranscriptionEngine = engine) => {
-      if (!selectedAudio) return;
+    async (
+      mode: 'fresh' | 'resume',
+      targetEngine: TranscriptionProviderId = engine,
+      bypassOfflineDownloadGate = false
+    ) => {
+      if (!selectedAudio || isWorking) return;
+
+      // Offline download confirmation gate when model hasn't been cached before
+      if (
+        targetEngine === 'offline' &&
+        !bypassOfflineDownloadGate &&
+        !getKnownCachedModels().has(modelId)
+      ) {
+        setPendingOfflineConfirm(true);
+        return;
+      }
+      setPendingOfflineConfirm(false);
 
       const caps = checkBrowserCapabilities(targetEngine);
       if (!caps.supported) {
@@ -819,26 +975,39 @@ export function useTranscriber(preferences: UserPreferences) {
             engine: targetEngine,
             stage: 'idle',
             explicitCode: 'BROWSER_NOT_SUPPORTED',
-            uiLanguage: uiLanguageRef.current,
+            uiLanguage: prefsRef.current.uiLanguage,
           })
         );
         setStatus('error');
         return;
       }
 
-      const currentKey = getStoredGroqApiKey() || groqApiKey.trim();
-      if (targetEngine === 'groq' && !currentKey) {
+      const activeKey =
+        targetEngine === 'xai'
+          ? getProviderApiKey('xai') || xaiApiKey.trim()
+          : getProviderApiKey('groq') || groqApiKey.trim();
+
+      if ((targetEngine === 'groq' || targetEngine === 'xai') && !activeKey) {
+        const missingCode =
+          targetEngine === 'xai' ? 'XAI_MISSING_OR_INVALID_KEY' : 'GROQ_MISSING_OR_INVALID_KEY';
         setAppError(
-          mapToArabicError(new GroqApiError({ message: 'Missing Groq API key', status: 401 }), {
-            engine: 'groq',
-            stage: 'groq',
-            modelId: GROQ_WHISPER_MODEL,
-            backend: 'groq-cloud',
-            fileName: selectedAudio.name,
-            fileSizeBytes: selectedAudio.sizeBytes,
-            explicitCode: 'GROQ_MISSING_OR_INVALID_KEY',
-            uiLanguage: uiLanguageRef.current,
-          })
+          mapToArabicError(
+            new ProviderApiError({
+              provider: targetEngine,
+              message: `Missing ${targetEngine.toUpperCase()} API key`,
+              status: 401,
+            }),
+            {
+              engine: targetEngine,
+              stage: targetEngine,
+              modelId: targetEngine === 'xai' ? XAI_DEFAULT_MODEL : groqModel,
+              backend: targetEngine === 'xai' ? 'xai-cloud' : 'groq-cloud',
+              fileName: selectedAudio.name,
+              fileSizeBytes: selectedAudio.sizeBytes,
+              explicitCode: missingCode,
+              uiLanguage: prefsRef.current.uiLanguage,
+            }
+          )
         );
         setStatus('error');
         return;
@@ -846,7 +1015,7 @@ export function useTranscriber(preferences: UserPreferences) {
 
       const myToken = runTokenRef.current + 1;
       runTokenRef.current = myToken;
-      groqAbortRef.current?.abort();
+      cloudAbortRef.current?.abort();
       setAppError(null);
       setRateLimitCountdown(null);
       touchActivity();
@@ -878,7 +1047,7 @@ export function useTranscriber(preferences: UserPreferences) {
         setActiveSessionId(currentSessionId);
       }
 
-      // 1. Decode to 16 kHz mono + compute real waveform peaks for the player
+      // 1. Decode to 16 kHz mono + optional loudness/rumble conditioning
       let samples = decodedAudioRef.current;
       let updatedAudioInfo = selectedAudio;
 
@@ -887,18 +1056,25 @@ export function useTranscriber(preferences: UserPreferences) {
         touchActivity();
 
         try {
-          samples = await decodeAudioTo16kHzMono(selectedAudio.file);
+          samples = await decodeAudioTo16kHzMono(selectedAudio.file, {
+            normalizeLoudness: prefsRef.current.normalizeLoudness,
+            noiseReduction: prefsRef.current.noiseReduction,
+          });
         } catch (decodeErr) {
           if (runTokenRef.current !== myToken) return;
           setAppError(
             mapToArabicError(decodeErr, {
               engine: targetEngine,
               stage: 'decoding-audio',
-              modelId: targetEngine === 'groq' ? GROQ_WHISPER_MODEL : modelId,
-              backend: targetEngine === 'groq' ? 'groq-cloud' : backend,
+              modelId:
+                targetEngine === 'groq'
+                  ? groqModel
+                  : targetEngine === 'xai'
+                  ? XAI_DEFAULT_MODEL
+                  : modelId,
               fileName: selectedAudio.name,
               fileSizeBytes: selectedAudio.sizeBytes,
-              uiLanguage: uiLanguageRef.current,
+              uiLanguage: prefsRef.current.uiLanguage,
             })
           );
           setStatus('error');
@@ -915,21 +1091,24 @@ export function useTranscriber(preferences: UserPreferences) {
         setSelectedAudio(updatedAudioInfo);
       }
 
+      // Build speech-aligned windows with 1.5s boundary overlap
       let windows = windowsRef.current;
       if (windows.length === 0 || windowsEngineRef.current !== targetEngine) {
         windows =
-          targetEngine === 'groq'
+          targetEngine === 'offline'
             ? splitAudioIntoWindows(
                 samples,
                 TARGET_SAMPLE_RATE,
-                GROQ_WINDOW_MAX_SECONDS,
-                GROQ_WINDOW_MIN_SEARCH_SECONDS
+                OFFLINE_WINDOW_MAX_SECONDS,
+                OFFLINE_WINDOW_MIN_SEARCH_SECONDS,
+                CHUNK_OVERLAP_SECONDS
               )
             : splitAudioIntoWindows(
                 samples,
                 TARGET_SAMPLE_RATE,
-                OFFLINE_WINDOW_MAX_SECONDS,
-                OFFLINE_WINDOW_MIN_SEARCH_SECONDS
+                GROQ_WINDOW_MAX_SECONDS,
+                GROQ_WINDOW_MIN_SEARCH_SECONDS,
+                CHUNK_OVERLAP_SECONDS
               );
         windowsRef.current = windows;
         windowsEngineRef.current = targetEngine;
@@ -947,15 +1126,17 @@ export function useTranscriber(preferences: UserPreferences) {
         startIndex > 0 ? windows[startIndex - 1].end / TARGET_SAMPLE_RATE : 0;
 
       // =========================================================================
-      // Engine 1: Fast Mode (Groq whisper-large-v3-turbo)
+      // Cloud Providers: Groq (whisper-large-v3-turbo / whisper-large-v3) & xAI
       // =========================================================================
-      if (targetEngine === 'groq') {
+      if (targetEngine === 'groq' || targetEngine === 'xai') {
+        const cloudModel: CloudModelId =
+          targetEngine === 'xai' ? XAI_DEFAULT_MODEL : groqModel;
         const abortController = new AbortController();
-        groqAbortRef.current = abortController;
+        cloudAbortRef.current = abortController;
 
         const initialChunkStates: GroqChunkState[] = windows.map((w, i) => ({
           index: i,
-          startSec: w.start / TARGET_SAMPLE_RATE,
+          startSec: w.logicalStart / TARGET_SAMPLE_RATE,
           endSec: w.end / TARGET_SAMPLE_RATE,
           wavSizeBytes: estimateWavByteLength(w.end - w.start),
           phase: (i < startIndex ? 'done' : 'pending') as GroqChunkPhase,
@@ -983,12 +1164,15 @@ export function useTranscriber(preferences: UserPreferences) {
         setStatus('transcribing');
         touchActivity();
 
+        let previousChunkRawText = runningTranscript.slice(-300);
+
         try {
           for (let idx = startIndex; idx < totalChunks; idx++) {
             if (runTokenRef.current !== myToken || abortController.signal.aborted) return;
 
             const win = windows[idx];
-            const chunkOffsetSec = win.start / TARGET_SAMPLE_RATE;
+            const chunkStartSec = win.start / TARGET_SAMPLE_RATE;
+            const logicalStartSec = win.logicalStart / TARGET_SAMPLE_RATE;
 
             setTranscriptionProgress((prev) => ({
               ...prev,
@@ -1004,8 +1188,10 @@ export function useTranscriber(preferences: UserPreferences) {
               updateGroqChunkItem(idx, { phase: 'done', uploadPercent: 100 });
             } else {
               const wavBlob = encodeWav16BitMono(chunkSamples, TARGET_SAMPLE_RATE);
+              // Build <=224-token prompt carrying Lecture Terminology + concise rolling tail context
+              const whisperPrompt = buildWhisperPrompt(terminology, previousChunkRawText);
 
-              for (let attempt = 0; attempt <= MAX_GROQ_429_AUTO_RETRIES; attempt++) {
+              for (let attempt = 0; attempt <= MAX_CLOUD_429_AUTO_RETRIES; attempt++) {
                 if (runTokenRef.current !== myToken || abortController.signal.aborted) return;
 
                 updateGroqChunkItem(idx, { phase: 'uploading', uploadPercent: 0 });
@@ -1013,19 +1199,24 @@ export function useTranscriber(preferences: UserPreferences) {
                 touchActivity();
 
                 try {
-                  const res = await transcribeChunkWithGroq({
+                  const res = await transcribeChunkWithCloudProvider({
+                    provider: targetEngine,
+                    model: cloudModel,
                     wavBlob,
                     chunkIndex: idx,
-                    apiKey: currentKey,
+                    apiKey: activeKey,
                     language,
-                    includeTimestamps: includeTimestampsRef.current,
+                    prompt: whisperPrompt,
+                    terminology,
+                    includeTimestamps: prefsRef.current.includeTimestamps,
                     signal: abortController.signal,
                     onUploadProgress: (pct) => {
                       touchActivity();
                       updateGroqChunkItem(idx, { phase: 'uploading', uploadPercent: pct });
                       const chunkFraction = (pct / 100) * 0.5;
                       const approxSec =
-                        (win.start + (win.end - win.start) * chunkFraction) / TARGET_SAMPLE_RATE;
+                        (win.logicalStart + (win.end - win.logicalStart) * chunkFraction) /
+                        TARGET_SAMPLE_RATE;
                       setTranscriptionProgress((prev) => ({
                         ...prev,
                         hasExactProgress: true,
@@ -1035,7 +1226,6 @@ export function useTranscriber(preferences: UserPreferences) {
                     onUploadFinished: () => {
                       touchActivity();
                       updateGroqChunkItem(idx, { phase: 'transcribing', uploadPercent: 100 });
-                      // While Groq server runs inference on a single-chunk file, show honest indeterminate state
                       if (totalChunks === 1) {
                         setTranscriptionProgress((prev) => ({ ...prev, hasExactProgress: false }));
                       }
@@ -1043,25 +1233,34 @@ export function useTranscriber(preferences: UserPreferences) {
                   });
 
                   chunkText = res.text;
-                  if (includeTimestampsRef.current && res.segments.length > 0) {
-                    chunkSegments = res.segments.map((seg, sIdx) => ({
-                      id: `seg_${idx}_${sIdx}`,
-                      startSec: chunkOffsetSec + seg.start,
-                      endSec: chunkOffsetSec + seg.end,
-                      text: seg.text,
-                    }));
+                  if (prefsRef.current.includeTimestamps && res.segments.length > 0) {
+                    chunkSegments = res.segments
+                      // Drop overlap duplicate segments whose end falls strictly before logicalStartSec
+                      .filter((seg) => idx === 0 || chunkStartSec + seg.end > logicalStartSec + 0.35)
+                      .map((seg, sIdx) => ({
+                        id: `seg_${idx}_${sIdx}`,
+                        startSec: Math.max(logicalStartSec, chunkStartSec + seg.start),
+                        endSec: chunkStartSec + seg.end,
+                        text: seg.text,
+                        avgLogprob: seg.avgLogprob,
+                        noSpeechProb: seg.noSpeechProb,
+                        compressionRatio: seg.compressionRatio,
+                        confidence: seg.confidence,
+                        speaker: seg.speaker,
+                        quality: seg.quality,
+                      }));
                   }
                   break;
-                } catch (groqErr) {
-                  if (groqErr instanceof GroqApiError && groqErr.isAborted) {
+                } catch (cloudErr) {
+                  if (cloudErr instanceof ProviderApiError && cloudErr.isAborted) {
                     return;
                   }
                   if (
-                    groqErr instanceof GroqApiError &&
-                    groqErr.status === 429 &&
-                    attempt < MAX_GROQ_429_AUTO_RETRIES
+                    cloudErr instanceof ProviderApiError &&
+                    cloudErr.status === 429 &&
+                    attempt < MAX_CLOUD_429_AUTO_RETRIES
                   ) {
-                    const waitSec = groqErr.retryAfterSeconds ?? 15;
+                    const waitSec = cloudErr.retryAfterSeconds ?? 15;
                     updateGroqChunkItem(idx, { phase: 'rate-limited' });
                     await waitWithRateLimitCountdown(
                       waitSec,
@@ -1071,7 +1270,8 @@ export function useTranscriber(preferences: UserPreferences) {
                     );
                     continue;
                   }
-                  throw groqErr;
+                  updateGroqChunkItem(idx, { phase: 'failed' });
+                  throw cloudErr;
                 }
               }
 
@@ -1102,9 +1302,12 @@ export function useTranscriber(preferences: UserPreferences) {
             });
 
             if (chunkText) {
-              runningTranscript = runningTranscript.trimEnd()
-                ? `${runningTranscript.trimEnd()}\n\n${chunkText}`
-                : chunkText;
+              previousChunkRawText = chunkText;
+              runningTranscript = mergeChunkTextWithoutDuplicates(
+                runningTranscript,
+                chunkText,
+                '\n\n'
+              );
               setTranscriptState(runningTranscript);
             }
             if (chunkSegments.length > 0) {
@@ -1124,7 +1327,7 @@ export function useTranscriber(preferences: UserPreferences) {
           windowsRef.current = [];
           nextWindowIndexRef.current = 0;
 
-          markStepCompleted('groq-uploaded');
+          markStepCompleted('cloud-uploaded');
           markStepCompleted('transcribed');
 
           persistSessionSnapshot({
@@ -1133,16 +1336,17 @@ export function useTranscriber(preferences: UserPreferences) {
             text: runningTranscript,
             segs: runningSegments,
             sessionStatus: 'completed',
-            targetEngine: 'groq',
-            usedModel: GROQ_WHISPER_MODEL,
+            targetEngine,
+            usedModel: cloudModel,
             lang: language,
+            termsUsed: terminology,
             audioInfo: updatedAudioInfo,
           });
 
           setStatus('done');
         } catch (err) {
           if (runTokenRef.current !== myToken) return;
-          if (err instanceof GroqApiError && err.isAborted) return;
+          if (err instanceof ProviderApiError && err.isAborted) return;
 
           if (activeRunStartedAtRef.current > 0) {
             accumulatedElapsedSecRef.current +=
@@ -1150,15 +1354,31 @@ export function useTranscriber(preferences: UserPreferences) {
             activeRunStartedAtRef.current = 0;
           }
 
+          // Persist any partial chunks completed before failure so nothing is lost
+          if (runningTranscript.trim().length > 0 && currentSessionId) {
+            persistSessionSnapshot({
+              id: currentSessionId,
+              title: updatedAudioInfo.name.replace(/\.[^/.]+$/, ''),
+              text: runningTranscript,
+              segs: runningSegments,
+              sessionStatus: 'cancelled',
+              targetEngine,
+              usedModel: cloudModel,
+              lang: language,
+              termsUsed: terminology,
+              audioInfo: updatedAudioInfo,
+            });
+          }
+
           setAppError(
             mapToArabicError(err, {
-              engine: 'groq',
-              stage: 'groq',
-              modelId: GROQ_WHISPER_MODEL,
-              backend: 'groq-cloud',
+              engine: targetEngine,
+              stage: targetEngine,
+              modelId: cloudModel,
+              backend: targetEngine === 'xai' ? 'xai-cloud' : 'groq-cloud',
               fileName: updatedAudioInfo.name,
               fileSizeBytes: updatedAudioInfo.sizeBytes,
-              uiLanguage: uiLanguageRef.current,
+              uiLanguage: prefsRef.current.uiLanguage,
             })
           );
           setStatus('error');
@@ -1168,7 +1388,7 @@ export function useTranscriber(preferences: UserPreferences) {
       }
 
       // =========================================================================
-      // Engine 2: Offline Mode (On-Device Transformers.js Whisper)
+      // Engine 3: Offline Mode (On-Device Transformers.js Whisper)
       // =========================================================================
       const worker = ensureWorker();
       setDownloadProgress({ loadedBytes: 0, totalBytes: 0, percent: 0, speedBytesPerSec: 0 });
@@ -1197,7 +1417,7 @@ export function useTranscriber(preferences: UserPreferences) {
             fileName: updatedAudioInfo.name,
             fileSizeBytes: updatedAudioInfo.sizeBytes,
             explicitCode,
-            uiLanguage: uiLanguageRef.current,
+            uiLanguage: prefsRef.current.uiLanguage,
           })
         );
         setStatus('error');
@@ -1276,17 +1496,16 @@ export function useTranscriber(preferences: UserPreferences) {
           });
 
           if (chunkText) {
-            runningTranscript = runningTranscript.trimEnd()
-              ? `${runningTranscript.trimEnd()} ${chunkText}`
-              : chunkText;
+            runningTranscript = mergeChunkTextWithoutDuplicates(runningTranscript, chunkText, ' ');
             setTranscriptState(runningTranscript);
 
-            if (includeTimestampsRef.current) {
+            if (prefsRef.current.includeTimestamps) {
               const seg: TranscriptSegment = {
                 id: `off_${idx}`,
-                startSec: win.start / TARGET_SAMPLE_RATE,
+                startSec: win.logicalStart / TARGET_SAMPLE_RATE,
                 endSec: win.end / TARGET_SAMPLE_RATE,
                 text: chunkText,
+                quality: 'good',
               };
               runningSegments = [...runningSegments, seg];
               setSegments(runningSegments);
@@ -1340,7 +1559,7 @@ export function useTranscriber(preferences: UserPreferences) {
             fileName: updatedAudioInfo.name,
             fileSizeBytes: updatedAudioInfo.sizeBytes,
             explicitCode,
-            uiLanguage: uiLanguageRef.current,
+            uiLanguage: prefsRef.current.uiLanguage,
           })
         );
         setStatus('error');
@@ -1352,22 +1571,120 @@ export function useTranscriber(preferences: UserPreferences) {
       engine,
       ensureWorker,
       groqApiKey,
+      groqModel,
+      isWorking,
       language,
       markStepCompleted,
       modelId,
       persistSessionSnapshot,
       segments,
       selectedAudio,
+      terminology,
       touchActivity,
       transcript,
       updateGroqChunkItem,
       waitWithRateLimitCountdown,
+      xaiApiKey,
     ]
   );
 
+  /**
+   * Reproducible A/B comparison across available cloud models on the first 60s of the selected audio.
+   */
+  const runProviderComparison = useCallback(async () => {
+    if (!selectedAudio || isWorking || isComparing) return;
+    const gKey = getProviderApiKey('groq') || groqApiKey.trim();
+    const xKey = getProviderApiKey('xai') || xaiApiKey.trim();
+    if (!gKey && !xKey) return;
+
+    setIsComparing(true);
+    setComparisonRuns([]);
+
+    try {
+      const samples = await decodeAudioTo16kHzMono(selectedAudio.file, {
+        normalizeLoudness: prefsRef.current.normalizeLoudness,
+        noiseReduction: prefsRef.current.noiseReduction,
+      });
+      const sampleSlice = samples.slice(0, Math.min(samples.length, 60 * TARGET_SAMPLE_RATE));
+      const wavBlob = encodeWav16BitMono(sampleSlice, TARGET_SAMPLE_RATE);
+      const prompt = buildWhisperPrompt(terminology, '');
+
+      const targets: Array<{ provider: 'groq' | 'xai'; model: CloudModelId; key: string }> = [];
+      if (gKey) {
+        targets.push({ provider: 'groq', model: 'whisper-large-v3-turbo', key: gKey });
+        targets.push({ provider: 'groq', model: 'whisper-large-v3', key: gKey });
+      }
+      if (xKey) {
+        targets.push({ provider: 'xai', model: 'grok-voice-transcribe-2.0', key: xKey });
+      }
+
+      const results: ProviderComparisonRun[] = [];
+      for (const target of targets) {
+        const t0 = performance.now();
+        try {
+          const res = await transcribeChunkWithCloudProvider({
+            provider: target.provider,
+            model: target.model,
+            wavBlob,
+            chunkIndex: 0,
+            apiKey: target.key,
+            language,
+            prompt,
+            terminology,
+            includeTimestamps: true,
+          });
+          const elapsedMs = Math.round(performance.now() - t0);
+          const mappedSegs: TranscriptSegment[] = res.segments.map((s, idx) => ({
+            id: `cmp_${idx}`,
+            startSec: s.start,
+            endSec: s.end,
+            text: s.text,
+            avgLogprob: s.avgLogprob,
+            noSpeechProb: s.noSpeechProb,
+            compressionRatio: s.compressionRatio,
+            confidence: s.confidence,
+            quality: s.quality,
+          }));
+          const flagged = countFlaggedSegments(mappedSegs).totalFlagged;
+          results.push({
+            id: `${target.provider}_${target.model}`,
+            provider: target.provider,
+            model: target.model,
+            durationMs: elapsedMs,
+            wordCount: countWords(res.text),
+            reviewSegmentCount: flagged,
+            transcript: res.text,
+          });
+        } catch (err) {
+          results.push({
+            id: `${target.provider}_${target.model}`,
+            provider: target.provider,
+            model: target.model,
+            durationMs: Math.round(performance.now() - t0),
+            wordCount: 0,
+            reviewSegmentCount: 0,
+            transcript: '',
+            error: String((err as Error)?.message || err).slice(0, 120),
+          });
+        }
+        setComparisonRuns([...results]);
+      }
+    } finally {
+      setIsComparing(false);
+    }
+  }, [groqApiKey, isComparing, isWorking, language, selectedAudio, terminology, xaiApiKey]);
+
   const startTranscription = useCallback(() => {
-    void executePipeline('fresh', engine);
+    void executePipeline('fresh', engine, false);
   }, [engine, executePipeline]);
+
+  const confirmOfflineDownloadAndStart = useCallback(() => {
+    void executePipeline('fresh', 'offline', true);
+  }, [executePipeline]);
+
+  const cancelOfflineDownloadPrompt = useCallback(() => {
+    setPendingOfflineConfirm(false);
+  }, []);
 
   const resumeTranscription = useCallback(() => {
     const hasRemaining =
@@ -1376,7 +1693,7 @@ export function useTranscriber(preferences: UserPreferences) {
       nextWindowIndexRef.current > 0 &&
       nextWindowIndexRef.current < windowsRef.current.length;
 
-    void executePipeline(hasRemaining ? 'resume' : 'fresh', engine);
+    void executePipeline(hasRemaining ? 'resume' : 'fresh', engine, true);
   }, [engine, executePipeline]);
 
   const retryAfterError = useCallback(() => {
@@ -1387,11 +1704,11 @@ export function useTranscriber(preferences: UserPreferences) {
       nextWindowIndexRef.current > 0 &&
       nextWindowIndexRef.current < windowsRef.current.length;
 
-    void executePipeline(canResumePartial ? 'resume' : 'fresh', engine);
+    void executePipeline(canResumePartial ? 'resume' : 'fresh', engine, true);
   }, [engine, executePipeline, transcript]);
 
   const switchToOfflineFallback = useCallback(() => {
-    groqAbortRef.current?.abort();
+    cloudAbortRef.current?.abort();
     setEngineState('offline');
     windowsRef.current = [];
     windowsEngineRef.current = null;
@@ -1406,7 +1723,7 @@ export function useTranscriber(preferences: UserPreferences) {
     if (!ACTIVE_WORKING_STATES.has(statusRef.current)) return;
 
     runTokenRef.current += 1;
-    groqAbortRef.current?.abort();
+    cloudAbortRef.current?.abort();
     setRateLimitCountdown(null);
 
     if (activeRunStartedAtRef.current > 0 && statusRef.current === 'transcribing') {
@@ -1418,7 +1735,6 @@ export function useTranscriber(preferences: UserPreferences) {
       terminateWorker();
     }
 
-    // Persist partial transcript if user cancelled mid-way
     if (transcript.trim().length > 0 && activeSessionId) {
       persistSessionSnapshot({
         id: activeSessionId,
@@ -1427,8 +1743,14 @@ export function useTranscriber(preferences: UserPreferences) {
         segs: segments,
         sessionStatus: 'cancelled',
         targetEngine: engine,
-        usedModel: engine === 'groq' ? GROQ_WHISPER_MODEL : modelId,
+        usedModel:
+          engine === 'groq'
+            ? groqModel
+            : engine === 'xai'
+            ? XAI_DEFAULT_MODEL
+            : modelId,
         lang: language,
+        termsUsed: terminology,
         audioInfo: selectedAudio,
       });
     }
@@ -1438,6 +1760,7 @@ export function useTranscriber(preferences: UserPreferences) {
   }, [
     activeSessionId,
     engine,
+    groqModel,
     language,
     modelId,
     persistSessionSnapshot,
@@ -1445,12 +1768,13 @@ export function useTranscriber(preferences: UserPreferences) {
     selectedAudio,
     sessionTitle,
     terminateWorker,
+    terminology,
     transcript,
   ]);
 
   const startOver = useCallback(() => {
     runTokenRef.current += 1;
-    groqAbortRef.current?.abort();
+    cloudAbortRef.current?.abort();
     nextWindowIndexRef.current = 0;
     accumulatedElapsedSecRef.current = 0;
     setGroqChunks([]);
@@ -1511,10 +1835,16 @@ export function useTranscriber(preferences: UserPreferences) {
   return {
     engine,
     setEngine,
+    groqModel,
+    setGroqModel,
     groqApiKey,
     hasGroqKey: groqApiKey.trim().length > 0,
     saveApiKey,
     removeApiKey,
+    xaiApiKey,
+    hasXaiKey: xaiApiKey.trim().length > 0,
+    saveXaiKey,
+    removeXaiKey,
     status,
     isWorking,
     isStalled,
@@ -1525,6 +1855,14 @@ export function useTranscriber(preferences: UserPreferences) {
     setModelId,
     language,
     setLanguage,
+    terminology,
+    setTerminology,
+    terminologyPresets,
+    addTerminologyPreset,
+    removeTerminologyPreset,
+    pendingOfflineConfirm,
+    confirmOfflineDownloadAndStart,
+    cancelOfflineDownloadPrompt,
     backend,
     webgpuFallbackNotice,
     dismissWebgpuNotice: () => setWebgpuFallbackNotice(false),
@@ -1540,17 +1878,26 @@ export function useTranscriber(preferences: UserPreferences) {
     transcript,
     setTranscript,
     segments,
+    updateSegmentText,
     saveStatus,
     totalTimeTakenSeconds,
     appError,
     canResume,
+    isComparing,
+    comparisonRuns,
+    clearComparisonRuns: () => setComparisonRuns([]),
+    runProviderComparison,
     historySessions,
     historyLoadError,
     selectFile,
     removeSelectedFile,
     attachAudioToActiveSession,
     loadHistorySession,
+    renameHistorySession,
     removeHistorySession,
+    clearAllHistory,
+    exportHistoryJson,
+    importHistoryJson,
     startTranscription,
     resumeTranscription,
     retryAfterError,

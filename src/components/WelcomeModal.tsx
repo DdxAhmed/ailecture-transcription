@@ -1,17 +1,19 @@
 import { useEffect, useRef } from 'react';
 import { siteConfig, type SocialIconName } from '../config/site';
 import type { Translations } from '../i18n/translations';
+import type { UiLanguage } from '../types';
 import { SocialSvgIcon } from './SocialIcons';
 
 interface WelcomeModalProps {
   isOpen: boolean;
   t: Translations;
+  uiLanguage: UiLanguage;
   onClose: () => void;
 }
 
 const FEATURED_MODAL_PLATFORMS: readonly SocialIconName[] = ['instagram', 'tiktok', 'youtube'];
 
-export function WelcomeModal({ isOpen, t, onClose }: WelcomeModalProps) {
+export function WelcomeModal({ isOpen, t, uiLanguage, onClose }: WelcomeModalProps) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const startButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -29,7 +31,6 @@ export function WelcomeModal({ isOpen, t, onClose }: WelcomeModalProps) {
         return;
       }
 
-      // Keyboard focus trap inside dialog
       if (e.key === 'Tab' && dialogRef.current) {
         const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
           'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -116,13 +117,15 @@ export function WelcomeModal({ isOpen, t, onClose }: WelcomeModalProps) {
                   href={item.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={item.ariaLabel}
+                  aria-label={uiLanguage === 'ar' ? item.ariaLabelAr : item.ariaLabelEn}
                   className={`welcome-social-card platform-${item.icon}`}
                 >
-                  <span className="welcome-social-icon">
+                  <span className="welcome-social-icon" aria-hidden="true">
                     <SocialSvgIcon icon={item.icon} />
                   </span>
-                  <span className="welcome-social-name">{item.name}</span>
+                  <span className="welcome-social-name">
+                    <bdi dir="ltr">{item.name}</bdi>
+                  </span>
                 </a>
               ))}
             </div>
